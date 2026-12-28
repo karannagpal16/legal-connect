@@ -44,16 +44,38 @@ import {
 } from "@/components/layout/ActionableNotificationOverlay";
 import { emitNotificationAction } from "@/lib/notificationBus";
 import { appPath, spaLocation } from "@/lib/appPath";
+import { PROXY_ONLY } from "@/lib/launch";
+import { useMe } from "@/pages/proxy/shared";
 
 interface NavItem {
   label: string;
   href: string;
   icon: LucideIcon;
+  /** Active only on this exact page. */
+  exact?: boolean;
+  /** Proxy Hub count shown beside the label. */
+  count?: "offers" | "queue" | "relay" | "verify" | "money";
 }
 
 type PortalNotification = ActionableNotification;
 
-const navigation: Record<AppRole, NavItem[]> = {
+const proxyDesk: Record<"admin" | "advocate", NavItem[]> = {
+  admin: [
+    { label: "Dispatch", href: "/admin/proxy", icon: LayoutDashboard, exact: true, count: "queue" },
+    { label: "Messages", href: "/admin/proxy/messages", icon: MessageSquare, count: "relay" },
+    { label: "Advocates", href: "/admin/proxy/advocates", icon: Users, count: "verify" },
+    { label: "Money", href: "/admin/proxy/money", icon: Wallet, count: "money" },
+    { label: "Settings", href: "/admin/proxy/settings", icon: ShieldCheck },
+  ],
+  advocate: [
+    { label: "Book a proxy", href: "/advocate/proxy", icon: Gavel, exact: true },
+    { label: "My bookings", href: "/advocate/proxy/bookings", icon: CalendarDays },
+    { label: "Proxy work", href: "/advocate/proxy/work", icon: BriefcaseBusiness, count: "offers" },
+    { label: "Account", href: "/advocate/proxy/account", icon: CircleUserRound },
+  ],
+};
+
+const fullNavigation: Record<AppRole, NavItem[]> = {
   admin: [
     { label: "Overview", href: "/admin", icon: LayoutDashboard },
     { label: "Ops Command", href: "/admin/control", icon: Gavel },
@@ -63,7 +85,8 @@ const navigation: Record<AppRole, NavItem[]> = {
     { label: "Users", href: "/admin/users", icon: Users },
     { label: "Cases", href: "/admin/cases", icon: FileSearch },
     { label: "Bookings", href: "/admin/bookings", icon: CalendarDays },
-    { label: "Missions", href: "/admin/missions", icon: BriefcaseBusiness },
+    ...proxyDesk.admin.map((item) => (item.exact ? { ...item, label: "Proxy Hub" } : { ...item, label: `Proxy ${item.label.toLowerCase()}` })),
+    { label: "Earlier missions", href: "/admin/missions", icon: BriefcaseBusiness },
     { label: "Revenue", href: "/admin/revenue", icon: BarChart3 },
     { label: "Library", href: "/admin/library", icon: Library },
   ],
@@ -74,7 +97,7 @@ const navigation: Record<AppRole, NavItem[]> = {
     { label: "Chamber Vault", href: "/advocate/chamber", icon: Vault },
     { label: "Identity Vault", href: "/advocate/identity-vault", icon: ShieldCheck },
     { label: "Court diary", href: "/advocate/diary", icon: BookOpen },
-    { label: "Proxy Hub", href: "/advocate/proxy", icon: BriefcaseBusiness },
+    ...proxyDesk.advocate.map((item) => (item.label === "Account" ? { ...item, label: "Proxy account" } : item)),
     { label: "Bookings", href: "/advocate/bookings", icon: CalendarDays },
     { label: "Earnings", href: "/advocate/revenue", icon: ReceiptIndianRupee },
     { label: "LawBot", href: "/advocate/lawbot", icon: Sparkles },
@@ -104,15 +127,17 @@ const navigation: Record<AppRole, NavItem[]> = {
   ],
 };
 
+const navigation: Record<AppRole, NavItem[]> = PROXY_ONLY ? { ...fullNavigation, ...proxyDesk } : fullNavigation;
+
 const roleMeta: Record<AppRole, { title: string; subtitle: string }> = {
-  admin: { title: "Admin Control", subtitle: "Platform operations" },
-  advocate: { title: "Advocate Workspace", subtitle: "Practice management" },
+  admin: PROXY_ONLY ? { title: "LC Admin", subtitle: "Proxy Hub desk" } : { title: "Admin Control", subtitle: "Platform operations" },
+  advocate: PROXY_ONLY ? { title: "Proxy Hub", subtitle: "Court proxies, arranged by LC" } : { title: "Advocate Workspace", subtitle: "Practice management" },
   client: { title: "Client Workspace", subtitle: "Your legal matters" },
   intern: { title: "Intern Workspace", subtitle: "Learn through practice" },
 };
 
 function isActive(location: string, item: NavItem, home: string) {
-  if (item.href === home) return location === item.href;
+  if (item.exact || item.href === home) return location === item.href;
   return location === item.href || location.startsWith(`${item.href}/`);
 }
 
@@ -288,10 +313,11 @@ export function PortalLayout({
   const role = normaliseRole(session?.user.role || requiredRole);
   const items = navigation[role];
   const home = `/${role}`;
-  const activeItem = useMemo(
-    () => items.find((item) => isActive(location, item, home)) || items[0],
-    [home, items, location],
-  );
+  const pageTitle = useMemo(() => {
+    if (/\/proxy\/b\/\d+$/.test(location)) return "Booking";
+    return items.find((item) => isActive(location, item, home))?.label || (PROXY_ONLY ? roleMeta[role].title : items[0].label);
+  }, [home, items, location, role]);
+  const desk = useMe(role === "admin" || role === "advocate");
   const name = session?.user.name || roleMeta[role].title;
   const contact = session?.user.emailMasked || session?.user.email || roleMeta[role].subtitle;
   const initials = name.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
@@ -320,7 +346,7 @@ export function PortalLayout({
         <div className="lc-sidebar-brand">
           <Link href={home}>
             <span className="lc-brand-symbol"><Scale /></span>
-            <span><strong>Legal Connect</strong><small>India's Legal OS</small></span>
+            <span><strong>Legal Connect</strong><small>{PROXY_ONLY ? "Proxy Hub" : "India's Legal OS"}</small></span>
           </Link>
           <button className="lc-sidebar-close" onClick={() => setSidebarOpen(false)} aria-label="Close navigation"><X /></button>
         </div>
@@ -337,7 +363,7 @@ export function PortalLayout({
               <Link key={item.href} href={item.href} onClick={() => setSidebarOpen(false)} className={active ? "active" : ""}>
                 <item.icon />
                 <span>{item.label}</span>
-                {active && <ChevronRight className="lc-nav-chevron" />}
+                {item.count && desk.data?.counts[item.count] ? <span className="lc-nav-count">{desk.data.counts[item.count]}</span> : active && <ChevronRight className="lc-nav-chevron" />}
               </Link>
             );
           })}
@@ -355,7 +381,7 @@ export function PortalLayout({
           <button className="lc-menu-button" onClick={() => setSidebarOpen(true)} aria-label="Open navigation"><Menu /></button>
           <div>
             <span>{roleMeta[role].subtitle}</span>
-            <h1>{activeItem.label}</h1>
+            <h1>{pageTitle}</h1>
           </div>
           <div className="lc-header-actions">
             <NotificationBell
@@ -370,7 +396,7 @@ export function PortalLayout({
           </div>
         </header>
         <main className="lc-portal-content">
-          <motion.div key={location} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
+          <motion.div key={location} initial={{ y: 8 }} animate={{ y: 0 }} transition={{ duration: 0.2 }}>
             {children}
           </motion.div>
         </main>

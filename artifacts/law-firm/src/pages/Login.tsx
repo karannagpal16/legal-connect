@@ -14,10 +14,14 @@ import {
 } from "lucide-react";
 import {
   normaliseRole,
+  requestResetCode,
+  resetPassword,
   roleHome,
   useAuth,
   type AppRole,
 } from "@/lib/auth";
+import { PROXY_ONLY } from "@/lib/launch";
+import { CourtChips, PICK, deskRequest, packFile, useDeskConfig } from "@/pages/proxy/shared";
 
 const roles: Array<{
   role: AppRole;
@@ -30,6 +34,11 @@ const roles: Array<{
   { role: "intern", label: "Intern", detail: "Quests and learning", icon: BookOpen },
   { role: "admin", label: "Admin", detail: "Platform control", icon: LayoutDashboard },
 ];
+
+const BAR_COUNCILS = [
+  "Delhi", "Andhra Pradesh", "Assam, Nagaland, Mizoram, Arunachal Pradesh & Sikkim", "Bihar", "Chhattisgarh", "Gujarat", "Himachal Pradesh", "Jammu & Kashmir and Ladakh", "Jharkhand", "Karnataka", "Kerala",
+  "Madhya Pradesh", "Maharashtra & Goa", "Manipur", "Meghalaya", "Odisha", "Punjab & Haryana", "Rajasthan", "Tamil Nadu & Puducherry", "Telangana", "Tripura", "Uttar Pradesh", "Uttarakhand", "West Bengal",
+].map((state) => `Bar Council of ${state}`);
 
 const OWNER_EMAIL = "karannagpal16@gmail.com";
 const OWNER_DESK_KEY = "lc_owner_desk";
@@ -58,9 +67,11 @@ export function Login() {
     () => new URLSearchParams(typeof window === "undefined" ? "" : window.location.search),
     [],
   );
-  const requestedRole = normaliseRole(params.get("role"));
+  const defaultRole: AppRole = PROXY_ONLY ? "advocate" : "client";
+  const requestedRole = params.get("role") ? normaliseRole(params.get("role")) : defaultRole;
+  const config = useDeskConfig();
   const [ownerDesk, setOwnerDesk] = useState(false);
-  const [mode, setMode] = useState<"login" | "register">(
+  const [mode, setMode] = useState<"login" | "register" | "reset">(
     params.get("mode") === "register" ? "register" : "login",
   );
   const [role, setRole] = useState<AppRole>(requestedRole);
@@ -71,8 +82,13 @@ export function Login() {
   const [address, setAddress] = useState("");
   const [aadhaarNumber, setAadhaarNumber] = useState("");
   const [enrollmentNo, setEnrollmentNo] = useState("");
-  const [stateBarCouncil, setStateBarCouncil] = useState("");
-  const [practiceCourts, setPracticeCourts] = useState("");
+  const [stateBarCouncil, setStateBarCouncil] = useState(BAR_COUNCILS[0]);
+  const [courts, setCourts] = useState<number[]>([]);
+  const [idCard, setIdCard] = useState<File | null>(null);
+  const [otherRoles, setOtherRoles] = useState(!PROXY_ONLY || requestedRole === "client" || requestedRole === "intern");
+  const [code, setCode] = useState("");
+  const [codeSent, setCodeSent] = useState(false);
+  const [notice, setNotice] = useState("");
   const [practiceAreas, setPracticeAreas] = useState("");
   const [yearsPractice, setYearsPractice] = useState("");
   const [officeAddress, setOfficeAddress] = useState("");
@@ -89,15 +105,20 @@ export function Login() {
     setOwnerDesk(unlocked);
     if (unlocked) {
       setEmail(OWNER_EMAIL);
+      setOtherRoles(true);
     } else if (requestedRole === "admin") {
-      setRole("client");
+      setRole(defaultRole);
     }
-  }, [params, requestedRole]);
+  }, [defaultRole, params, requestedRole]);
 
-  const selectMode = (next: "login" | "register") => {
+  const selectMode = (next: "login" | "register" | "reset") => {
     setMode(next);
-    if (next === "register" && role === "admin") setRole("client");
+    if (next === "register" && (PROXY_ONLY || role === "admin")) setRole(defaultRole);
     setError("");
+    setNotice("");
+    setCodeSent(false);
+    setCode("");
+    setPassword("");
   };
 
   const enterSession = (next: Awaited<ReturnType<typeof login>>) => {
@@ -132,12 +153,28 @@ export function Login() {
       setError("Please accept the privacy notice to create your account.");
       return;
     }
+    if (mode === "register" && role === "advocate" && !courts.length) {
+      setError("Choose at least one court where you practise.");
+      return;
+    }
     setBusy("form");
     try {
-      if (mode === "login") {
+      if (mode === "reset") {
+        if (!codeSent) {
+          const sent = await requestResetCode(email);
+          setCodeSent(true);
+          setNotice(sent.devCode ? `Test mode: your code is ${sent.devCode}.` : "If this email has an account, a 6-digit code is on its way. Check spam too.");
+        } else {
+          await resetPassword({ email, code, password });
+          selectMode("login");
+          setNotice("Password changed. Sign in with the new one.");
+        }
+      } else if (mode === "login") {
         enterSession(await login({ email, password, role }));
       } else {
-        enterSession(await register({
+        const chosen = config.data?.courts.filter((court) => courts.includes(court.id)) || [];
+        const card = idCard ? await packFile(idCard) : null;
+        const next = await register({
           name,
           email,
           password,
@@ -147,14 +184,20 @@ export function Login() {
           aadhaarNumber,
           enrollmentNo,
           stateBarCouncil,
-          practiceCourts,
+          practiceCourts: chosen.map((court) => court.name).join(", "),
           practiceAreas,
           yearsPractice,
           officeAddress,
           collegeId,
           lawSchool,
           studyYear,
-        }));
+        });
+        if (role === "advocate") {
+          // The account exists now. If either step fails, Proxy Hub asks for these details again.
+          await deskRequest(next.token, "/profile", { phone, enrol: enrollmentNo, courts, sms_on: true, whatsapp_on: true }).catch(() => undefined);
+          if (card) await deskRequest(next.token, "/id-card", { file: card }).catch(() => undefined);
+        }
+        enterSession(next);
       }
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Unable to sign in.");
@@ -181,12 +224,12 @@ export function Login() {
         <div className="lc-login-visual-content">
           <Link href="/" className="lc-login-brand">
             <span className="lc-brand-symbol"><Scale /></span>
-            <span><strong>Legal Connect</strong><small>India's Legal OS</small></span>
+            <span><strong>Legal Connect</strong><small>{PROXY_ONLY ? "Proxy Hub" : "India's Legal OS"}</small></span>
           </Link>
           <div className="lc-login-promise">
-            <span className="lc-kicker">ONE ACCOUNT. ONE WORKSPACE.</span>
-            <h1>Legal work without the confusion.</h1>
-            <p>Sign in once and reach the dashboard built for your role.</p>
+            <span className="lc-kicker">{PROXY_ONLY ? "LEGAL CONNECT PROXY HUB" : "ONE ACCOUNT. ONE WORKSPACE."}</span>
+            <h1>{PROXY_ONLY ? "In two courts at once? Book a proxy." : "Legal work without the confusion."}</h1>
+            <p>{PROXY_ONLY ? "A verified advocate appears for you. Legal Connect arranges it and brings you the next date." : "Sign in once and reach the dashboard built for your role."}</p>
           </div>
           <div className="lc-login-trust">
             <span><ShieldCheck /> Role-protected access</span>
@@ -205,15 +248,17 @@ export function Login() {
 
           <div className="lc-login-heading">
             <span className="lc-kicker">SECURE ACCESS</span>
-            <h2>{mode === "login" ? "Welcome back" : "Create your workspace"}</h2>
+            <h2>{mode === "reset" ? "Set a new password" : mode === "login" ? "Welcome back" : PROXY_ONLY ? "Join as an advocate" : "Create your workspace"}</h2>
             <p>
-              {mode === "login"
-                ? "Pick a portal role, then sign in with your Legal Connect credentials."
-                : "Complete the identity fields for your role. Legal Connect reviews professional credentials."}
+              {mode === "reset"
+                ? "We email you a code, then you choose a new password."
+                : mode === "login"
+                  ? otherRoles ? "Pick a portal role, then sign in with your Legal Connect credentials." : "Sign in to book a proxy or take proxy work."
+                  : PROXY_ONLY ? "For enrolled advocates. LC checks your enrolment before you book or accept work." : "Complete the identity fields for your role. Legal Connect reviews professional credentials."}
             </p>
           </div>
 
-          <div className="lc-role-picker" aria-label="Select a role">
+          {otherRoles && mode === "login" || !PROXY_ONLY && mode === "register" ? <div className="lc-role-picker" aria-label="Select a role">
             {roles.filter((item) => item.role !== "admin" || ownerDesk).map((item) => (
               <button
                 key={item.role}
@@ -225,7 +270,8 @@ export function Login() {
                 <span><strong>{item.label}</strong><small>{item.detail}</small></span>
               </button>
             ))}
-          </div>
+          </div> : null}
+          {notice ? <div className="lc-form-success" role="status">{notice}</div> : null}
 
           <form className="lc-login-form" onSubmit={handleSubmit}>
             {mode === "register" && (
@@ -236,7 +282,7 @@ export function Login() {
                 </label>
                 <label>
                   <span>Mobile number</span>
-                  <input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+91 98765 43210" inputMode="tel" autoComplete="tel" />
+                  <input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="10-digit number" type="tel" inputMode="tel" autoComplete="tel" required={role === "advocate"} />
                 </label>
               </div>
             )}
@@ -244,8 +290,14 @@ export function Login() {
               <span>Email address</span>
               <input value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" type="email" autoComplete="email" required />
             </label>
-            <label>
-              <span>Password</span>
+            {mode === "reset" && codeSent ? (
+              <label>
+                <span>6-digit code from the email</span>
+                <input value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" minLength={6} required />
+              </label>
+            ) : null}
+            {mode === "reset" && !codeSent ? null : <label>
+              <span>{mode === "reset" ? "New password" : "Password"}</span>
               <div className="lc-password-field">
                 <input
                   value={password}
@@ -260,7 +312,7 @@ export function Login() {
                   {showPassword ? <EyeOff /> : <Eye />}
                 </button>
               </div>
-            </label>
+            </label>}
             {mode === "register" && role === "client" && (
               <fieldset className="lc-role-fields">
                 <legend>Client identity</legend>
@@ -294,26 +346,30 @@ export function Login() {
                   </label>
                   <label>
                     <span>State Bar Council</span>
-                    <input value={stateBarCouncil} onChange={(event) => setStateBarCouncil(event.target.value)} placeholder="Bar Council of Delhi" required />
-                  </label>
-                  <label>
-                    <span>Practising courts</span>
-                    <input value={practiceCourts} onChange={(event) => setPracticeCourts(event.target.value)} placeholder="Delhi HC, Tis Hazari" required />
+                    <select value={stateBarCouncil} onChange={(event) => setStateBarCouncil(event.target.value)} required>{BAR_COUNCILS.map((council) => <option key={council}>{council}</option>)}</select>
                   </label>
                   <label>
                     <span>Years in practice</span>
                     <input value={yearsPractice} onChange={(event) => setYearsPractice(event.target.value.replace(/\D/g, "").slice(0, 2))} placeholder="6" inputMode="numeric" />
                   </label>
-                  <label>
+                  {PROXY_ONLY ? null : <><label>
                     <span>Practice areas</span>
                     <input value={practiceAreas} onChange={(event) => setPracticeAreas(event.target.value)} placeholder="Criminal, civil, consumer" />
                   </label>
                   <label>
                     <span>Office address</span>
                     <input value={officeAddress} onChange={(event) => setOfficeAddress(event.target.value)} placeholder="Chamber / office address" />
+                  </label></>}
+                  <label>
+                    <span>Bar Council ID card (photo or PDF)</span>
+                    <input type="file" accept={PICK} onChange={(event) => setIdCard(event.target.files?.[0] || null)} />
                   </label>
                 </div>
-                <p><ShieldCheck /> Enrollment details are encrypted in transit and visible only to authorised Legal Connect administrators.</p>
+                <div className="ph-stack">
+                  <span className="ph-label">Courts where you practise</span>
+                  {config.data ? <CourtChips courts={config.data.courts} selected={courts} onChange={setCourts} /> : <small>Loading courts...</small>}
+                </div>
+                <p><ShieldCheck /> The other advocate on a booking sees only your name and enrolment details. Your phone, email and ID card stay with Legal Connect.</p>
               </fieldset>
             )}
             {mode === "register" && role === "intern" && (
@@ -354,17 +410,23 @@ export function Login() {
                   <Link href="/privacy">privacy notice</Link>
                   {" "}and{" "}
                   <Link href="/terms">terms of use</Link>
-                  {" "}for secure processing of my account information.
+                  {" "}for secure processing of my account information{role === "advocate" ? ", and to booking alerts by SMS and WhatsApp. I can turn alerts off in Account" : ""}.
                 </span>
               </label>
             )}
             {error && <div className="lc-form-error" role="alert">{error}</div>}
             <button className="lc-button lc-button-primary lc-button-full" disabled={Boolean(busy)}>
               {busy === "form" ? <Loader2 className="lc-spin" /> : null}
-              {mode === "login" ? "Sign in to dashboard" : "Create account"}
+              {mode === "reset" ? (codeSent ? "Change password" : "Email me a code") : mode === "login" ? "Sign in" : "Create account"}
               {busy !== "form" ? <ArrowRight /> : null}
             </button>
           </form>
+
+          <div className="lc-login-more">
+            {mode === "reset" ? <button type="button" onClick={() => selectMode("login")}>Back to sign in</button> : null}
+            {mode === "login" ? <button type="button" onClick={() => selectMode("reset")}>Forgot password?</button> : null}
+            {mode === "login" && !otherRoles ? <button type="button" onClick={() => { setOtherRoles(true); setRole("client"); }}>Client or intern sign in</button> : null}
+          </div>
 
           {ownerDesk && mode === "login" ? (
             <>

@@ -66,6 +66,8 @@ const configuredPublicUrl = validateUrl("PUBLIC_APP_URL", optionalString("PUBLIC
 const config = {
   nodeEnv: optionalString("NODE_ENV", "development"),
   port: optionalNumber("PORT", 3000),
+  /** Launch switch. "proxy_hub" shows only Proxy Hub to the public; "full" brings every feature back. */
+  proxyHubOnly: optionalString("LAUNCH_MODE", "proxy_hub").toLowerCase() !== "full",
   allowedOrigin: validateUrl("ALLOWED_ORIGIN", optionalString("ALLOWED_ORIGIN", "*")),
   allowedOrigins: parseAllowedOrigins(optionalString("ALLOWED_ORIGINS"), optionalString("ALLOWED_ORIGIN", "*")),
   appUrl: validateUrl("APP_URL", optionalString("APP_URL") || configuredPublicUrl),

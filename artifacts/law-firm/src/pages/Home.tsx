@@ -13,6 +13,43 @@ import {
 import { AnimatePresence, motion } from "framer-motion";
 import { roleHome, useAuth } from "@/lib/auth";
 import { legalQuotes } from "@/lib/workspace";
+import { PROXY_ONLY } from "@/lib/launch";
+import { rs, useDeskConfig } from "@/pages/proxy/shared";
+
+const proxyPoints = [
+  { title: "Verified advocates", text: "LC checks each enrolment", icon: ShieldCheck },
+  { title: "Fixed price", text: "Shown before you pay", icon: Scale },
+  { title: "Alerts on your phone", text: "From assignment to next date", icon: Smartphone },
+  { title: "LC in between", text: "Every message is checked", icon: Headphones },
+];
+
+/** The two ways in, shown while only Proxy Hub is open to the public. */
+function ProxyCards({ signedIn }: { signedIn: boolean }) {
+  const config = useDeskConfig();
+  const from = config.data ? Math.min(...Object.values(config.data.prices).map((price) => price.total)) : null;
+  return (
+    <>
+      <article className="lc-dharma-portal-card" id="book">
+        <span className="lc-dharma-portal-icon"><Scale aria-hidden="true" /></span>
+        <div className="lc-dharma-portal-copy">
+          <span>Need a proxy</span>
+          <h2>In two courts at once? Book a proxy.</h2>
+          <p>Choose the court, date and work, then pay{from ? ` from ${rs(from)}` : ""}. A verified advocate appears for you, and the next date and order come back to you.</p>
+        </div>
+        <Link className="lc-dharma-card-action lc-dharma-card-action-gold" href={signedIn ? "/app" : "/login"}>Book a proxy <ArrowRight aria-hidden="true" /></Link>
+      </article>
+      <article className="lc-dharma-portal-card" id="work">
+        <span className="lc-dharma-portal-icon"><BriefcaseBusiness aria-hidden="true" /></span>
+        <div className="lc-dharma-portal-copy">
+          <span>Take proxy work</span>
+          <h2>Already in court? Appear for a fee.</h2>
+          <p>LC assigns matters at the courts where you practise. You see the fee before you accept, and LC pays you after the work is confirmed.</p>
+        </div>
+        <Link className="lc-dharma-card-action lc-dharma-card-action-light" href={signedIn ? "/app" : "/login?mode=register"}>Join as an advocate <ArrowRight aria-hidden="true" /></Link>
+      </article>
+    </>
+  );
+}
 
 const trustPoints = [
   {
@@ -66,10 +103,11 @@ export function Home() {
         </Link>
 
         <nav aria-label="Public navigation">
-          <a href="#people">For People</a>
-          <a href="#professionals">For Legal Professionals</a>
-          <a href="#security">Security</a>
-          <Link href="/transparency">Transparency</Link>
+          {PROXY_ONLY ? (
+            <><a href="#book">Book a proxy</a><a href="#work">Take proxy work</a><a href="#how">How it works</a></>
+          ) : (
+            <><a href="#people">For People</a><a href="#professionals">For Legal Professionals</a><a href="#security">Security</a><Link href="/transparency">Transparency</Link></>
+          )}
         </nav>
 
         <Link className="lc-dharma-login" href={workspace}>
@@ -87,8 +125,8 @@ export function Home() {
           <div className="lc-dharma-stage-inner">
             <div className="lc-dharma-hero">
               <div className="lc-dharma-product-name">
-                <span>India's legal operating system</span>
-                <h1 id="legal-connect-title">Legal Connect</h1>
+                <span>{PROXY_ONLY ? "Court proxies for advocates" : "India's legal operating system"}</span>
+                <h1 id="legal-connect-title">Legal Connect{PROXY_ONLY ? " Proxy Hub" : ""}</h1>
               </div>
 
               <p className="lc-dharma-motto" aria-label="Serve Dharma. Deliver Justice.">
@@ -126,6 +164,7 @@ export function Home() {
             </blockquote>
 
             <div className="lc-dharma-portals" aria-label="Choose your Legal Connect workspace">
+              {PROXY_ONLY ? <ProxyCards signedIn={Boolean(session)} /> : <>
               <article className="lc-dharma-portal-card" id="people">
                 <span className="lc-dharma-portal-icon"><UserRound aria-hidden="true" /></span>
                 <div className="lc-dharma-portal-copy">
@@ -152,9 +191,16 @@ export function Home() {
                   <Link href="/login?role=intern">Intern portal</Link>
                 </div>
               </article>
+              </>}
             </div>
 
-            <section className="lc-guest-next-step" aria-label="How to start with Legal Connect">
+            {PROXY_ONLY ? <section className="lc-guest-next-step" id="how" aria-label="How Proxy Hub works">
+              <div>
+                <span>How it works</span>
+                <strong>Book, pay, get the next date.</strong>
+                <p>You pay a fixed price. LC assigns a verified advocate and carries every question and answer between you. After the hearing, LC checks the report and the order, then sends them to you.</p>
+              </div>
+            </section> : <section className="lc-guest-next-step" aria-label="How to start with Legal Connect">
               <div>
                 <span>Your next step</span>
                 <strong>Legal paperwork without legalese.</strong>
@@ -164,10 +210,10 @@ export function Home() {
                 <Link className="lc-button lc-button-primary" href="/login?role=client">Start an intake</Link>
                 <Link className="lc-button" href="/login?role=client">See how pricing works</Link>
               </div>
-            </section>
+            </section>}
 
             <div className="lc-dharma-trust" id="security">
-              {trustPoints.map((item) => (
+              {(PROXY_ONLY ? proxyPoints : trustPoints).map((item) => (
                 <div key={item.title}>
                   <item.icon aria-hidden="true" />
                   <span><strong>{item.title}</strong><small>{item.text}</small></span>
@@ -181,7 +227,7 @@ export function Home() {
       <footer className="lc-dharma-footer">
         <span><LockKeyhole aria-hidden="true" /> Role-protected access</span>
         <p>
-          © 2026 Legal Connect · UDYAM-DL-11-0164811
+          © {new Date().getFullYear()} Legal Connect · UDYAM-DL-11-0164811
           {" · "}
           <Link href="/privacy">Privacy</Link>
           {" · "}

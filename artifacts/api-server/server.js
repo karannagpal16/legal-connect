@@ -30,6 +30,8 @@ const {
 } = require("./proxy-hub-post");
 
 const proxyPaymentsInFlight = createPaymentInFlightGuard();
+const { createProxyDesk } = require("./proxy-desk");
+const { normalizeMobile } = require("./proxy-alerts");
 const { createPlatformEvents } = require("./platform-events");
 const {
   DEMO_STORE_DISABLED_MESSAGE,
@@ -49,6 +51,8 @@ const {
   resolveSessionSecret,
   encryptBuffer,
   decryptBuffer,
+  encryptText,
+  decryptText,
   clientIp,
   rateLimit,
   applySecurityHeaders,
@@ -2413,7 +2417,7 @@ async function dispatchSms({ to, body }) {
     const url = `https://api.twilio.com/2010-04-01/Accounts/${config.twilioAccountSid}/Messages.json`;
     const encoded = Buffer.from(`${config.twilioAccountSid}:${config.twilioAuthToken}`).toString("base64");
     const params = new URLSearchParams({
-      To: String(to),
+      To: normalizeMobile(to) || String(to),
       From: String(config.twilioFromNumber),
       Body: String(body || "").slice(0, 1500),
     });
@@ -3343,6 +3347,36 @@ const masterBlueprint = createMasterBlueprint({
   settlementLedger,
 });
 
+const proxyDesk = createProxyDesk({
+  db,
+  config,
+  sendJson: (...args) => sendJson(...args),
+  readBody: (req) => readBody(req),
+  getAuthUser: (req) => getAuthUser(req),
+  canSeeAll: (user) => canSeeAll(user),
+  isUuid: (value) => isUuid(value),
+  isMasterTestUser: (user) => isMasterTestUser(user),
+  notify: (...args) => notify(...args),
+  portalUrl: (...args) => portalUrl(...args),
+  writeAuditLog: (...args) => writeAuditLog(...args),
+  createRazorpayOrder,
+  verifyRazorpayPaymentSignature,
+  encryptBuffer,
+  decryptBuffer,
+  encryptText,
+  decryptText,
+  rateLimit,
+  clientIp,
+  // The number shown to the other advocate must be the one LC verified at sign-up.
+  enrolmentMatches: async (userId, value, rows) => {
+    const same = (text) => String(text || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const [sealed] = await rows("SELECT ciphertext FROM identity_credentials_vault WHERE user_id = $1 AND credential_kind = 'bar_enrollment'", [userId]);
+    if (sealed) return same(decryptText(sealed.ciphertext)) === same(value);
+    const [profile] = await rows("SELECT enrollment_no FROM profile_advocates WHERE user_id = $1", [userId]);
+    return !profile?.enrollment_no || same(value).endsWith(same(profile.enrollment_no));
+  },
+});
+
 const server = http.createServer(async (req, res) => {
   res.localsCorsOrigin = corsOriginFor(req);
   applySecurityHeaders(res);
@@ -3366,6 +3400,10 @@ const server = http.createServer(async (req, res) => {
   // local demoStore fallbacks that throw in production.
   if (url.pathname.startsWith("/api/") && productionDbUnavailable() && !isDbOptionalApiPath(url.pathname)) {
     sendProductionDbUnavailable(res);
+    return;
+  }
+
+  if (await proxyDesk.handle(req, res, url)) {
     return;
   }
 
@@ -3878,6 +3916,11 @@ const server = http.createServer(async (req, res) => {
     const code = rawCode.trim();
     if (!destination || !code) {
       sendJson(res, 400, { ok: false, error: "Destination and code are required." });
+      return;
+    }
+    // A 6-digit code must not be guessable by trying them all.
+    if (!rateLimit(`otp-check:${destination}`, { windowMs: 15 * 60 * 1000, max: 10 }).allowed) {
+      sendJson(res, 429, { ok: false, error: "Too many wrong codes. Wait 15 minutes and ask for a new one." });
       return;
     }
 
@@ -7919,6 +7962,12 @@ const server = http.createServer(async (req, res) => {
     const order = body.payload?.order?.entity || {};
     const orderId = payment.order_id || order.id || null;
     const paymentId = payment.id || null;
+    // Proxy Hub bookings keep their own orders; everything else continues below.
+    if (await proxyDesk.onWebhook({ event, orderId, paymentId, amountPaise: payment.amount })) {
+      await writeAuditLog({ role: "system" }, "payment_webhook_received", "proxy_hub", orderId, `Razorpay webhook received for Proxy Hub: ${event}`, { event, paymentId });
+      sendJson(res, 200, { ok: true, received: true, mode: "razorpay", event });
+      return;
+    }
     let webhookAmountOk = true;
     if (db.dbAvailable && orderId && ["payment.captured", "order.paid"].includes(event)) {
       const expected = await db.query("SELECT id, amount, payload FROM bookings WHERE razorpay_order_id = $1 LIMIT 1", [orderId]).catch(() => ({ rows: [] }));
@@ -9458,6 +9507,8 @@ async function initializeDatabase() {
     await platformEvents.ensureSchema();
     await identityVault.ensureSchema();
     await settlementLedger.ensureSchema();
+    await proxyDesk.ensureSchema();
+    proxyDesk.start();
     settlementLedger.startTicker(async (taskId) => {
       if (db.dbAvailable) {
         const result = await db.query("SELECT * FROM tasks WHERE id = $1 LIMIT 1", [taskId]);
@@ -10460,8 +10511,45 @@ async function handleStrictJwtAuthRoute(req, res, url) {
   }
   await ensureStrictAuthSchema();
 
+  // Forgot password: the emailed login code proves the mailbox, then a new password replaces the old one.
+  if (url.pathname === '/api/auth/strict/reset-password' && req.method === 'POST') {
+    const body = await readBody(req);
+    const email = normalizeEmail(body.email);
+    const password = String(body.password || '');
+    if (!email || !body.code) {
+      sendJson(res, 400, { ok: false, error: 'Enter your email and the code we sent.' });
+      return true;
+    }
+    if (password.length < 8) {
+      sendJson(res, 400, { ok: false, error: 'Password must be at least 8 characters.' });
+      return true;
+    }
+    if (!rateLimit(`otp-check:${email}`, { windowMs: 15 * 60 * 1000, max: 10 }).allowed) {
+      sendJson(res, 429, { ok: false, error: 'Too many wrong codes. Wait 15 minutes and ask for a new one.' });
+      return true;
+    }
+    const used = await db.query(`UPDATE login_verifications SET consumed_at = now() WHERE id = (
+        SELECT id FROM login_verifications WHERE email = $1 AND purpose = 'login' AND consumed_at IS NULL AND expires_at > now() ORDER BY created_at DESC LIMIT 1
+      ) AND code_hash = $2 RETURNING id`, [email, verificationHash(email, String(body.code).trim())]);
+    if (!used.rows[0]) {
+      sendJson(res, 400, { ok: false, error: 'That code is not right or has expired.' });
+      return true;
+    }
+    const changed = await db.query('UPDATE users SET password_hash = $2, email_verified_at = COALESCE(email_verified_at, now()) WHERE lower(email) = $1 RETURNING id, role', [email, strictHashPassword(password)]);
+    if (changed.rows[0]) {
+      await db.query('UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL', [changed.rows[0].id]);
+      await writeAuditLog(changed.rows[0], 'password_reset', 'user', changed.rows[0].id, 'Password reset with an emailed code.', { emailMasked: maskEmail(email) });
+    }
+    sendJson(res, 200, { ok: true });
+    return true;
+  }
+
   if (url.pathname === '/api/auth/strict/register' && req.method === 'POST') {
     const body = await readBody(req);
+    if (config.proxyHubOnly && body.role !== 'advocate') {
+      sendJson(res, 403, { ok: false, error: 'New accounts are open to advocates for Proxy Hub right now.' });
+      return true;
+    }
     const email = normalizeEmail(body.email);
     const password = String(body.password || '');
     const role = ['client', 'advocate', 'intern'].includes(body.role) ? body.role : null;
@@ -11608,11 +11696,14 @@ async function handleStrictJwtAuthRoute(req, res, url) {
         recipients,
         payload: { verificationId: verification.id, status, role: verification.role },
         sendEmail: true,
-        sendSms: true,
+        sendSms: verification.role !== 'advocate',
         ctaLabel: approved ? 'Open workspace' : 'Review account',
         ctaUrl: portalUrl(portalHome),
         priority: approved ? 'high' : 'urgent',
       });
+    }
+    if (status === 'approved' && verification.role === 'advocate') {
+      await proxyDesk.accountVerified(verification.user_id).catch((error) => console.error('Verified alert failed:', safeErrorDetail(error)));
     }
     sendJson(res, 200, { ok: true, verification: { id: verification.id, status, reviewedAt: verification.reviewed_at } });
     return true;

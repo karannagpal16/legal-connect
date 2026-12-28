@@ -5,6 +5,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider, RequireAuth, roleHome, useAuth, type AppRole } from "@/lib/auth";
 import { lazyDefault, lazyNamed } from "@/lib/lazyRoute";
+import { PROXY_ONLY } from "@/lib/launch";
 
 import { Layout } from "@/components/layout/Layout";
 import { ClientLayout } from "@/components/layout/ClientLayout";
@@ -66,6 +67,16 @@ const AdvocateChat = lazyNamed(() => import("@/pages/advocate/AdvocateChat"), "A
 const AdvocateLawBot = lazyNamed(() => import("@/pages/advocate/AdvocateLawBot"), "AdvocateLawBot");
 const AdvocateJudges = lazyNamed(() => import("@/pages/advocate/AdvocateJudges"), "AdvocateJudges");
 const ChamberVault = lazyNamed(() => import("@/pages/advocate/ChamberVault"), "ChamberVault");
+const BookProxy = lazyNamed(() => import("@/pages/proxy/AdvocateDesk"), "BookProxy");
+const MyBookings = lazyNamed(() => import("@/pages/proxy/AdvocateDesk"), "MyBookings");
+const ProxyWork = lazyNamed(() => import("@/pages/proxy/AdvocateDesk"), "ProxyWork");
+const ProxyAccount = lazyNamed(() => import("@/pages/proxy/AdvocateDesk"), "ProxyAccount");
+const BookingPage = lazyNamed(() => import("@/pages/proxy/BookingPage"), "BookingPage");
+const Dispatch = lazyNamed(() => import("@/pages/proxy/AdminDesk"), "Dispatch");
+const AdminMessages = lazyNamed(() => import("@/pages/proxy/AdminDesk"), "AdminMessages");
+const AdminAdvocates = lazyNamed(() => import("@/pages/proxy/AdminDesk"), "AdminAdvocates");
+const AdminMoney = lazyNamed(() => import("@/pages/proxy/AdminDesk"), "AdminMoney");
+const AdminSettings = lazyNamed(() => import("@/pages/proxy/AdminDesk"), "AdminSettings");
 const AdminVerifications = lazyNamed(() => import("@/pages/admin/AdminVerifications"), "AdminVerifications");
 const AdminPendingUpdates = lazyNamed(() => import("@/pages/admin/AdminPendingUpdates"), "AdminPendingUpdates");
 const AdminControlDesk = lazyNamed(() => import("@/pages/admin/AdminControlDesk"), "AdminControlDesk");
@@ -148,7 +159,14 @@ function AdminPortal() {
       <Layout>
         <PortalPages>
           <Switch>
-            <Route path="/admin" component={Dashboard} />
+            <Route path="/admin">{PROXY_ONLY ? <Redirect to="/admin/proxy" replace /> : <Dashboard />}</Route>
+            <Route path="/admin/overview" component={Dashboard} />
+            <Route path="/admin/proxy" component={Dispatch} />
+            <Route path="/admin/proxy/messages" component={AdminMessages} />
+            <Route path="/admin/proxy/advocates" component={AdminAdvocates} />
+            <Route path="/admin/proxy/money" component={AdminMoney} />
+            <Route path="/admin/proxy/settings" component={AdminSettings} />
+            <Route path="/admin/proxy/b/:id" component={BookingPage} />
             <Route path="/admin/dashboard"><Redirect to="/admin" /></Route>
             <Route path="/admin/control" component={AdminControlDesk} />
             <Route path="/admin/users" component={Users} />
@@ -212,12 +230,19 @@ function AdvocatePortal() {
         <PortalPages>
           <Switch>
             <Route path="/advocate/overview" component={AdvocateDashboard} />
-            <Route path="/advocate" component={AdvocateToday} />
+            <Route path="/advocate">{PROXY_ONLY ? <Redirect to="/advocate/proxy" replace /> : <AdvocateToday />}</Route>
             <Route path="/advocate/dashboard"><Redirect to="/advocate" /></Route>
             {/* The old Calls page showed sample clients only; real consultations live in Bookings. */}
             <Route path="/advocate/calls"><Redirect to="/advocate/bookings" /></Route>
             <Route path="/advocate/diary" component={AdvocateDiary} />
-            <Route path="/advocate/proxy" component={AdvocateProxy} />
+            <Route path="/advocate/proxy">{/* Emails about earlier missions link here with a taskId. */
+              new URLSearchParams(window.location.search).has("taskId") ? <Redirect to={`/advocate/proxy/classic${window.location.search}`} replace /> : <BookProxy />}</Route>
+            <Route path="/advocate/proxy/bookings" component={MyBookings} />
+            <Route path="/advocate/proxy/work" component={ProxyWork} />
+            <Route path="/advocate/proxy/account" component={ProxyAccount} />
+            <Route path="/advocate/proxy/b/:id" component={BookingPage} />
+            {/* Missions posted before the LC-managed Proxy Hub. */}
+            <Route path="/advocate/proxy/classic" component={AdvocateProxy} />
             <Route path="/advocate/reminders" component={AdvocateReminders} />
             <Route path="/advocate/bookings" component={AdvocateBookings} />
             <Route path="/advocate/library" component={AdvocateLibrary} />
@@ -297,7 +322,7 @@ function Router() {
       <Route path="/book"><Private role="client"><Suspense fallback={<RouteFallback />}><BookLawyer /></Suspense></Private></Route>
       <Route path="/dashboard"><Redirect to="/admin" /></Route>
       <Route path="/diary"><Redirect to="/admin/cases" /></Route>
-      <Route path="/proxy-hub"><Redirect to="/admin/missions" /></Route>
+      <Route path="/proxy-hub"><Redirect to="/app" /></Route>
       <Route path="/intern-quests"><Redirect to="/intern/quests" /></Route>
       <Route path="/revenue-tracker"><Redirect to="/admin/revenue" /></Route>
       <Route path="/bookings"><Redirect to="/admin/bookings" /></Route>
