@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { TEMPLATES, normalizeMobile, renderAlert, createAlertSender } = require("./proxy-alerts");
+const { TEMPLATES, smsValues, normalizeMobile, renderAlert, createAlertSender } = require("./proxy-alerts");
 
 const reply = (status, data) => ({ ok: status < 400, status, json: async () => data });
 function sender(env, status = 200, data = {}) {
@@ -23,6 +23,13 @@ test("every template uses each of its values once and long values are cut to the
   assert.ok(renderAlert("proxy_at_court", { code: "PH-1001", court: "x".repeat(60) }).includes(` ${"x".repeat(30)}.`));
 });
 
+test("SMS follows the DLT rules: at most 3 values, and only letters, digits and spaces in them", () => {
+  for (const [key, template] of Object.entries(TEMPLATES)) assert.ok(template.vars.length <= 3, key);
+  assert.deepEqual(smsValues("proxy_confirmed", { code: "PH-1001", name: "R. K. Mehra", time: "Tue, 29 Dec, 10:00 am" }), { code: "PH1001", name: "R K Mehra", time: "Tue 29 Dec 10 am" });
+  assert.equal(smsValues("hearing_reminder", { code: "PH-1001", court: "Saket", time: "29 Dec, 10:30 am" }).time, "29 Dec 10 30 am");
+  assert.equal(smsValues("payout_sent", { amount: 382, code: "PH-1", ref: null }).ref, "NA");
+});
+
 test("nothing is sent while no provider is connected", async () => {
   const { alerts, calls } = sender({});
   for (const channel of ["sms", "whatsapp"]) assert.equal((await alerts.send(channel, "+919876543210", "lc_message", { code: "PH-1001" })).skip, true);
@@ -33,7 +40,7 @@ test("MSG91 gets the approved template ID and named values, and its HTTP 200 err
   const env = { MSG91_AUTH_KEY: "k", SMS_TEMPLATE_IDS: '{"lc_message":"flow1"}' };
   const good = sender(env, 200, { type: "success", message: "req1" });
   assert.deepEqual(await good.alerts.send("sms", "+919876543210", "lc_message", { code: "PH-1001" }), { ok: true, id: "req1" });
-  assert.deepEqual(JSON.parse(good.calls[0].init.body), { template_id: "flow1", recipients: [{ mobiles: "919876543210", code: "PH-1001" }] });
+  assert.deepEqual(JSON.parse(good.calls[0].init.body), { template_id: "flow1", recipients: [{ mobiles: "919876543210", code: "PH1001" }] });
   assert.equal((await good.alerts.send("sms", "+919876543210", "report_due", { code: "PH-1001" })).skip, true);
   assert.equal((await sender(env, 200, { type: "error", message: "bad" }).alerts.send("sms", "+919876543210", "lc_message", {})).ok, false);
 });

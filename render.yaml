@@ -24,6 +24,8 @@ services:
       - key: LAUNCH_MODE
         value: proxy_hub
       # Proxy Hub alerts. See docs/PROXY_HUB_LAUNCH.md. Leave empty until the provider account is approved.
+      - key: LC_DESK_EMAILS
+        sync: false
       - key: LC_DESK_PHONES
         sync: false
       - key: MSG91_AUTH_KEY

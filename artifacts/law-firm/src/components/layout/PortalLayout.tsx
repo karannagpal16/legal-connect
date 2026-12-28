@@ -127,7 +127,10 @@ const fullNavigation: Record<AppRole, NavItem[]> = {
   ],
 };
 
-const navigation: Record<AppRole, NavItem[]> = PROXY_ONLY ? { ...fullNavigation, ...proxyDesk } : fullNavigation;
+const withoutBot = (items: NavItem[]) => items.filter((item) => !/lawbot|ai-assistant/.test(item.href));
+const navigation: Record<AppRole, NavItem[]> = PROXY_ONLY
+  ? { ...fullNavigation, ...proxyDesk, client: withoutBot(fullNavigation.client), intern: withoutBot(fullNavigation.intern) }
+  : fullNavigation;
 
 const roleMeta: Record<AppRole, { title: string; subtitle: string }> = {
   admin: PROXY_ONLY ? { title: "LC Admin", subtitle: "Proxy Hub desk" } : { title: "Admin Control", subtitle: "Platform operations" },

@@ -2396,7 +2396,13 @@ function buildEmailHtml({ title, message, ctaLabel, ctaUrl, recipientName }) {
 
 async function dispatchEmail({ to, subject, html, text }) {
   try {
-    const result = await sendEmail({ to, subject, html, text });
+    let result = await sendEmail({ to, subject, html, text });
+    // The provider allows only a few emails a second, so a busy moment is retried.
+    for (let wait = 1; result?.status === 429 && wait <= 3; wait += 1) {
+      await new Promise((resolve) => setTimeout(resolve, wait * 700 + Math.random() * 500));
+      result = await sendEmail({ to, subject, html, text });
+    }
+    if (result?.mode === "error") console.error("Email not sent:", result.safeError || result.status);
     return {
       ok: Boolean(result?.sent),
       id: result?.id || null,
@@ -2406,6 +2412,16 @@ async function dispatchEmail({ to, subject, html, text }) {
   } catch (error) {
     return { ok: false, reason: error?.message || "email-failed" };
   }
+}
+
+/** Emails the extra LC desk inboxes (LC_DESK_EMAILS), which have no account of their own. */
+async function emailDesk({ to = [], title, message, ctaLabel, ctaUrl }) {
+  return Promise.all(to.map((address) => dispatchEmail({
+    to: address,
+    subject: title,
+    html: buildEmailHtml({ title, message, ctaLabel, ctaUrl, recipientName: "LC desk" }),
+    text: `${title}\n\n${message}\n\n${ctaUrl}`,
+  })));
 }
 
 async function dispatchSms({ to, body }) {
@@ -3357,6 +3373,7 @@ const proxyDesk = createProxyDesk({
   isUuid: (value) => isUuid(value),
   isMasterTestUser: (user) => isMasterTestUser(user),
   notify: (...args) => notify(...args),
+  emailDesk: (...args) => emailDesk(...args),
   portalUrl: (...args) => portalUrl(...args),
   writeAuditLog: (...args) => writeAuditLog(...args),
   createRazorpayOrder,
@@ -9302,6 +9319,11 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (config.proxyHubOnly && /^\/api\/(lawbot|ai)\//.test(url.pathname)) {
+    sendJson(res, 403, { ok: false, error: "LawBot is coming soon." });
+    return;
+  }
+
   if (url.pathname === "/api/lawbot/query" && req.method === "POST") {
     const authUser = getAuthUser(req);
     if (!authUser) {
@@ -10640,20 +10662,24 @@ async function handleStrictJwtAuthRoute(req, res, url) {
       ctaLabel: 'Open your workspace',
       ctaUrl: portalUrl(`/${role}`),
     }).catch(() => undefined);
+    const reviewUrl = role === 'client' ? '/admin/verifications' : role === 'advocate' && config.proxyHubOnly ? '/admin/proxy/advocates' : '/admin/control';
+    const reviewText = role === 'advocate' && config.proxyHubOnly ? `${name} signed up as an advocate. Check their enrolment and verify them.` : `${name} registered as ${role}. Review identity / Aadhaar on Verifications if needed.`;
+    const team = await resolveAdminRecipients();
+    await emailDesk({ to: proxyDesk.deskEmails(team), title: 'New user signed up', message: reviewText, ctaLabel: 'Review', ctaUrl: portalUrl(reviewUrl) }).catch(() => undefined);
     await notify({
       eventType: 'user_registered',
       title: 'New user signed up',
-      message: `${name} registered as ${role}. Review identity / Aadhaar on Verifications if needed.`,
-      recipients: await resolveAdminRecipients(),
+      message: reviewText,
+      recipients: team,
       payload: {
         role,
         userId: user.id,
         actionType: 'KYC_VERIFICATION',
-        targetUrl: role === 'client' ? '/admin/verifications' : '/admin/control',
+        targetUrl: reviewUrl,
       },
       sendEmail: true,
       ctaLabel: 'Open Admin Ops',
-      ctaUrl: portalUrl(role === 'client' ? '/admin/verifications' : '/admin/control'),
+      ctaUrl: portalUrl(reviewUrl),
       priority: 'high',
     }).catch(() => undefined);
     sendJson(res, 201, { ok: true, token, user: strictPublicUser(user), message: 'Account created. Identity review is pending.' });

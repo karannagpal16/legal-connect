@@ -9,6 +9,7 @@ const PDF = Buffer.from("%PDF-1.4 test order").toString("base64");
 const pool = createPglitePool();
 const db = { pool, dbAvailable: true, query: (sql, params) => pool.query(sql, params) };
 const notes = [];
+const mails = [];
 const sent = [];
 const razorpay = { payments: [], refunds: [], refundCalls: 0, down: false };
 const reply = (status, data) => ({ ok: status < 400, status, json: async () => data });
@@ -26,9 +27,9 @@ async function fakeRazorpay(url, init = {}) {
   throw new Error(`Unexpected call: ${url}`);
 }
 const deps = (config) => ({
-  db, config, env: { LC_DESK_PHONES: "9811111111" }, sendJson: (res, status, data) => { res.status = status; res.data = data; res.headersSent = true; },
+  db, config, env: { LC_DESK_PHONES: "9811111111", LC_DESK_EMAILS: "Desk@lc.test, desk@lc.test, not-an-email" }, sendJson: (res, status, data) => { res.status = status; res.data = data; res.headersSent = true; },
   readBody: async (req) => req.body, getAuthUser: (req) => req.user, canSeeAll: (u) => u.role === "admin", isUuid: (v) => /^[0-9a-f-]{36}$/i.test(v || ""), isMasterTestUser: async (u) => Boolean(u.master),
-  notify: async (n) => { notes.push(n); }, portalUrl: (p) => p, writeAuditLog: async () => undefined,
+  notify: async (n) => { notes.push(n); }, emailDesk: async (n) => { mails.push(n); return n.to.map(() => ({ ok: true })); }, portalUrl: (p) => p, writeAuditLog: async () => undefined,
   createRazorpayOrder: async ({ amount }) => ({ ok: true, order: { id: `order_${crypto.randomBytes(4).toString("hex")}`, amount: amount * 100 } }),
   verifyRazorpayPaymentSignature: (order, payment, signature) => signature === `${order}|${payment}`,
   encryptBuffer: (b) => b, decryptBuffer: (b) => Buffer.from(b), encryptText: (t) => `enc:${t}`, decryptText: (t) => t.slice(4), rateLimit: () => ({ allowed: true }), clientIp: () => "x",
@@ -174,6 +175,14 @@ test("the whole journey, from booking to payout received", async () => {
   assert.deepEqual([b.report.next_date, b.report.note, b.orders[0].name], ["2027-02-10", "Adjourned on our request.", "Order 1"]);
   assert.equal(String((await call(A, "GET", `/files/${b.orders[0].id}`)).file), "%PDF-1.4 test order");
   assert.equal((await call(C, "GET", `/files/${b.orders[0].id}`)).status, 404);
+  // The Android app downloads through a short-lived link that needs no sign-in.
+  const saveLink = async (user) => (await post(user, `/files/${b.orders[0].id}/link`)).url.replace("/api/proxy-desk", "");
+  const saved = await call(null, "GET", await saveLink(A));
+  assert.equal(String(saved.file), "%PDF-1.4 test order");
+  assert.match(saved.headers["Content-Disposition"], /^attachment/);
+  await no(404, null, "GET", await saveLink(C));
+  await no(403, null, "GET", `/files/${b.orders[0].id}/save?t=made-up`);
+  await no(403, null, "GET", (await saveLink(A)).replace(/files\/\d+/, "files/99999"));
 
   await post(A, `/bookings/${b.id}/confirm`);
   assert.match(await no(409, ADMIN, "POST", `/admin/bookings/${b.id}/payout`, { ref: "UTR12345" }), /UPI/);
@@ -191,6 +200,18 @@ test("the whole journey, from booking to payout received", async () => {
   for (const t of ["work_offer", "lc_message", "payout_sent"]) assert.deepEqual(got("+919000000002", t), ["sms", "whatsapp"], t);
   assert.ok(sent.some((s) => s.to === "+919811111111" && s.vars.what === "Assign a proxy"), "the desk phone is told about new paid work");
   assert.equal(JSON.stringify(sent).includes("Sharma"), false, "case titles never go out by SMS or WhatsApp");
+});
+
+test("LC gets an email for every booking step that matters, at admin accounts and extra inboxes", async () => {
+  const got = new Set(mails.map((m) => m.title));
+  for (const title of ["New paid booking: assign a proxy", "Proxy confirmed", "Report to check", "Payout due"]) assert.ok(got.has(title), title);
+  assert.deepEqual(mails[0].to, ["desk@lc.test"]);
+  const toAdmins = notes.filter((n) => n.recipients.some((r) => r.role === "admin"));
+  assert.ok(toAdmins.find((n) => n.title === "Payout due").sendEmail);
+  assert.equal(toAdmins.find((n) => n.title === "Payout received").sendEmail, false);
+  await post(ADMIN, "/test-alert");
+  assert.equal(mails.at(-1).title, "Test alert from Proxy Hub");
+  assert.equal(mails.at(-1).to.length, 2);
 });
 
 test("decline, silence and withdrawal all bring the booking back to LC", async () => {

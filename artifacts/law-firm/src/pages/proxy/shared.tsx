@@ -266,12 +266,15 @@ export function useAsk(act: Act): [ReactNode, (ask: Ask) => void] {
   return [node, open];
 }
 
+/** Android apps that show the site inside a WebView. They cannot preview PDFs or save files themselves. */
+const inAndroidApp = () => /; wv\)/.test(navigator.userAgent);
+
 /** Opens a protected file. The sign-in token goes in a header, never in a link. */
 export function FileButton({ id, name }: { id: number; name: string }) {
   const { session } = useAuth();
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
-  const [shown, setShown] = useState<{ url: string; image: boolean; name: string } | null>(null);
+  const [shown, setShown] = useState<{ url: string; image: boolean; name: string; save?: string } | null>(null);
   const close = () => { if (shown) URL.revokeObjectURL(shown.url); setShown(null); };
   const open = async () => {
     setBusy(true);
@@ -279,8 +282,14 @@ export function FileButton({ id, name }: { id: number; name: string }) {
       const response = await fetch(`/api/proxy-desk/files/${id}`, { headers: { Authorization: `Bearer ${session?.token}` } });
       if (!response.ok) throw new Error("That file is no longer available.");
       const blob = await response.blob();
+      let save: string | undefined;
+      if (inAndroidApp()) {
+        const link = await fetch(`/api/proxy-desk/files/${id}/link`, { method: "POST", headers: { Authorization: `Bearer ${session?.token}`, "Content-Type": "application/json" }, body: "{}" });
+        if (!link.ok) throw new Error("The file could not be opened. Try again.");
+        save = ((await link.json()) as { url: string }).url;
+      }
       const ext = ({ "application/pdf": ".pdf", "image/png": ".png", "image/jpeg": ".jpg" } as Record<string, string>)[blob.type] || "";
-      setShown({ url: URL.createObjectURL(blob), image: blob.type.startsWith("image/"), name: /\.\w{3,4}$/.test(name) ? name : name + ext });
+      setShown({ save, url: URL.createObjectURL(blob), image: blob.type.startsWith("image/"), name: /\.\w{3,4}$/.test(name) ? name : name + ext });
     } catch (error) {
       toast({ title: (error as Error).message, variant: "destructive" });
     } finally {
@@ -294,8 +303,8 @@ export function FileButton({ id, name }: { id: number; name: string }) {
         <Modal label={name} onClose={close}>
           <div className="ph-form">
             <h2>{name}</h2>
-            {shown.image ? <img src={shown.url} alt={name} /> : <iframe src={shown.url} title={name} />}
-            <div className="ph-row"><a className="lc-button lc-button-primary" href={shown.url} download={shown.name}>Download</a><Btn onClick={close}>Close</Btn></div>
+            {shown.image ? <img src={shown.url} alt={name} /> : shown.save ? <p>Tap Download to open this PDF on your phone.</p> : <iframe src={shown.url} title={name} />}
+            <div className="ph-row">{shown.save ? <a className="lc-button lc-button-primary" href={shown.save} target="_blank" rel="noreferrer">Download</a> : <a className="lc-button lc-button-primary" href={shown.url} download={shown.name}>Download</a>}<Btn onClick={close}>Close</Btn></div>
           </div>
         </Modal>
       ) : null}

@@ -23,6 +23,7 @@ const TermsPage = lazyNamed(() => import("@/pages/LegalDocPage"), "TermsPage");
 const RefundPage = lazyNamed(() => import("@/pages/LegalDocPage"), "RefundPage");
 const DisclaimerPage = lazyNamed(() => import("@/pages/LegalDocPage"), "DisclaimerPage");
 const ContactPage = lazyNamed(() => import("@/pages/LegalDocPage"), "ContactPage");
+const LawBotComingSoon = lazyNamed(() => import("@/pages/DemoFeatureGate"), "LawBotComingSoon");
 const CourtRadarComingSoon = lazyNamed(() => import("@/pages/DemoFeatureGate"), "CourtRadarComingSoon");
 const AccessDeniedPage = lazyNamed(() => import("@/pages/AccessPages"), "AccessDeniedPage");
 const AccountRestrictedPage = lazyNamed(() => import("@/pages/AccessPages"), "AccountRestrictedPage");
@@ -208,8 +209,8 @@ function ClientPortal() {
             <Route path="/client/reminders" component={ClientReminders} />
             <Route path="/client/legal-guide" component={ClientLegalGuide} />
             <Route path="/client/diy-docs" component={ClientDIYDocs} />
-            <Route path="/client/ai-assistant" component={ClientAIAssistant} />
-            <Route path="/client/lawbot" component={ClientLawBot} />
+            <Route path="/client/ai-assistant" component={PROXY_ONLY ? LawBotComingSoon : ClientAIAssistant} />
+            <Route path="/client/lawbot" component={PROXY_ONLY ? LawBotComingSoon : ClientLawBot} />
             <Route path="/client/chat" component={ClientChat} />
             <Route path="/client/library" component={ClientLibrary} />
             <Route path="/client/identity-vault" component={IdentityVault} />
@@ -252,7 +253,7 @@ function AdvocatePortal() {
             <Route path="/advocate/chamber" component={ChamberVault} />
             <Route path="/advocate/identity-vault" component={IdentityVault} />
             <Route path="/advocate/chat" component={AdvocateChat} />
-            <Route path="/advocate/lawbot" component={AdvocateLawBot} />
+            <Route path="/advocate/lawbot" component={PROXY_ONLY ? LawBotComingSoon : AdvocateLawBot} />
             <Route path="/advocate/judges" component={AdvocateJudges} />
             <Route path="/advocate/cases" component={MyDiary} />
             <Route path="/advocate/updates" component={CaseUpdatesBoard} />
@@ -280,7 +281,7 @@ function InternPortal() {
             <Route path="/intern/leaderboard" component={InternLeaderboard} />
             <Route path="/intern/badges" component={InternBadges} />
             <Route path="/intern/doubts" component={InternDoubtPortal} />
-            <Route path="/intern/ai-assistant" component={InternAIAssistant} />
+            <Route path="/intern/ai-assistant" component={PROXY_ONLY ? LawBotComingSoon : InternAIAssistant} />
             <Route path="/intern/library" component={InternLibrary} />
             <Route path="/intern/identity-vault" component={IdentityVault} />
             <Route path="/intern/cases" component={MyDiary} />

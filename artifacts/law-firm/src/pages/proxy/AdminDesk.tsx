@@ -137,7 +137,7 @@ export function AdminMoney() {
 
 interface Channel { connected: boolean; provider: string | null; missing: string[] }
 interface SettingsData {
-  prices: Record<Tier, number>; tiers: Record<Tier, string>; platform_total: number; offer_minutes: number; courts: Array<{ id: number; name: string; active: boolean }>; channels: Record<string, Channel>; desk_phones: number; admin_phones: number;
+  prices: Record<Tier, number>; tiers: Record<Tier, string>; platform_total: number; offer_minutes: number; courts: Array<{ id: number; name: string; active: boolean }>; channels: Record<string, Channel>; desk_emails: string[]; desk_phones: number; admin_phones: number;
   payments: { live: boolean; webhook: boolean; test_key: boolean }; email: boolean; templates: Array<{ key: string; text: string }>;
   log: Array<{ id: number; channel: string; template: string; status: string; error: string | null; created_at: string; code: string | null }>;
 }
@@ -164,10 +164,10 @@ export function AdminSettings() {
       const checks: Array<[string, boolean, string]> = [
         ["Payments", s.payments.live && !s.payments.test_key, s.payments.live ? (s.payments.test_key ? "Razorpay test keys are in use. No real money moves." : "Razorpay is connected.") : "Razorpay keys are missing."],
         ["Payment confirmations", s.payments.webhook, s.payments.webhook ? "The Razorpay webhook secret is set." : "The Razorpay webhook secret is missing."],
-        ["Email", s.email, s.email ? "Connected." : "Not connected. Password reset codes cannot be sent."],
-        ["SMS", ...channel(s.channels.sms)],
-        ["WhatsApp", ...channel(s.channels.whatsapp)],
-        ["LC phone for alerts", phones > 0, phones ? `${phones} number${phones > 1 ? "s" : ""} will get new-booking alerts.` : "No LC phone number is set."],
+        ["Email", s.email, s.email ? `LC alerts go to ${s.desk_emails.join(", ")}.` : "Not connected. LC alerts, advocate emails and password reset codes cannot be sent."],
+        ["SMS (can follow later)", ...channel(s.channels.sms)],
+        ["WhatsApp (can follow later)", ...channel(s.channels.whatsapp)],
+        ["LC phone (for SMS and WhatsApp)", phones > 0, phones ? `${phones} number${phones > 1 ? "s" : ""} will get new-booking alerts.` : "No LC phone number is set."],
       ];
       return (
         <div className="ph">
@@ -175,7 +175,7 @@ export function AdminSettings() {
           <div className="ph-cols">
             <div>
               <Panel title="Ready for launch?"><dl className="ph-facts">{checks.map(([name, ok, text]) => <div key={name}><dt>{name}</dt><dd><Pill tone={ok ? "ok" : "warn"}>{ok ? "Ready" : "To do"}</Pill> {text}</dd></div>)}</dl>
-                <div><Btn busy={act.busy} onClick={() => act.tap("/test-alert", {}, "Test requested. See the alert log below.")}>Send a test alert to my phone</Btn></div></Panel>
+                <div><Btn busy={act.busy} onClick={() => act.tap("/test-alert", {}, "Test email sent. Check your inbox and spam folder.")}>Send me a test alert</Btn></div></Panel>
               <form className="ph-panel ph-form" onSubmit={save}>
                 <div><h2>Prices and reply time</h2><p className="ph-muted">Each price is what the advocate pays in total. {rs(s.platform_total)} of it is the platform fee with GST, and the rest goes to the proxy. Changes apply to new bookings.</p></div>
                 <div className="ph-two">{(Object.keys(s.tiers) as Tier[]).map((key) => <label key={key}>{s.tiers[key]} (₹)<input name={key} type="number" inputMode="numeric" defaultValue={s.prices[key]} required /></label>)}

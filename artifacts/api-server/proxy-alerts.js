@@ -6,6 +6,10 @@
  * template approved by Meta. So every alert here is a fixed template with a few
  * short values. The wording below is what must be registered, word for word.
  *
+ * DLT portals want at most 3 values per SMS template, each tagged as numeric or
+ * alphanumeric, and check the real values against the tag. So SMS values are
+ * reduced to letters, digits and spaces ("PH-1001" is sent as "PH1001").
+ *
  * Alerts never carry case titles, message text or phone numbers.
  *
  * SMS providers:      msg91 (default for India) or twilio
@@ -18,8 +22,8 @@ const MAX_VALUE = 30; // DLT allows up to 30 characters in one variable.
 /** {name} marks a value. The order of `vars` is the order of {{1}}, {{2}} on WhatsApp. */
 const TEMPLATES = {
   payment_received: { vars: ["code"], text: "Legal Connect: Payment received for booking {code}. We are assigning a proxy counsel and will update you shortly." },
-  proxy_assigned: { vars: ["code", "court", "time"], text: "Legal Connect: A proxy counsel has been assigned to booking {code} at {court} on {time}. We are confirming their availability." },
-  proxy_confirmed: { vars: ["code", "name", "enrol", "court", "time"], text: "Legal Connect: Booking {code} is confirmed. Adv. {name}, enrolment {enrol}, will appear at {court} on {time}." },
+  proxy_assigned: { vars: ["code", "time"], text: "Legal Connect: A proxy counsel has been assigned to booking {code} for {time}. We are confirming their availability." },
+  proxy_confirmed: { vars: ["code", "name", "time"], text: "Legal Connect: Booking {code} is confirmed. Adv. {name} will appear for you on {time}. Sign in for the court and enrolment details." },
   proxy_at_court: { vars: ["code", "court"], text: "Legal Connect: Your proxy counsel for booking {code} has reached {court}." },
   report_ready: { vars: ["code", "next_date"], text: "Legal Connect: The hearing report for booking {code} is ready. Next date: {next_date}. Sign in to read it." },
   order_added: { vars: ["code"], text: "Legal Connect: The order for booking {code} has been added. Sign in to download it." },
@@ -27,7 +31,7 @@ const TEMPLATES = {
   proxy_changed: { vars: ["code"], text: "Legal Connect: The proxy counsel for booking {code} is no longer available. We are arranging a replacement." },
   booking_cancelled: { vars: ["code"], text: "Legal Connect: Booking {code} has been cancelled. Sign in for details." },
   refund_sent: { vars: ["amount", "code", "ref"], text: "Legal Connect: A refund of Rs {amount} for booking {code} has been sent. Reference: {ref}." },
-  work_offer: { vars: ["code", "court", "time", "amount", "minutes"], text: "Legal Connect: Proxy work {code} at {court} on {time} is assigned to you. Fee Rs {amount}. Sign in and reply within {minutes} minutes." },
+  work_offer: { vars: ["code", "court", "time"], text: "Legal Connect: Proxy work {code} at {court} on {time} is assigned to you. Sign in now to see the fee and reply before the offer expires." },
   hearing_reminder: { vars: ["code", "court", "time"], text: "Legal Connect: Reminder for booking {code} at {court} on {time}. Sign in and mark when you reach court." },
   report_due: { vars: ["code"], text: "Legal Connect: The hearing report or order for booking {code} is due. Sign in to submit it." },
   payout_sent: { vars: ["amount", "code", "ref"], text: "Legal Connect: Your fee of Rs {amount} for booking {code} has been paid. Reference: {ref}." },
@@ -58,8 +62,20 @@ function templateValues(key, vars = {}) {
   return Object.fromEntries(template.vars.map((name) => [name, cleanValue(vars[name])]));
 }
 
+/** The same values with symbols removed, because operators can reject them in SMS. */
+function smsValues(key, vars) {
+  const plain = (value) => value
+    .replace(/\bPH-(?=\d)/g, "PH")
+    .replace(/(\d):00(?=\s*[ap]m\b)/gi, "$1")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim() || "NA";
+  return Object.fromEntries(Object.entries(templateValues(key, vars)).map(([name, value]) => [name, plain(value)]));
+}
+
+/** The DLT tag for a value. */
+const dltTag = (name) => (name === "amount" ? "{#numeric#}" : "{#alphanumeric#}");
+
 function renderAlert(key, vars) {
-  const values = templateValues(key, vars);
+  const values = smsValues(key, vars);
   return TEMPLATES[key].text.replace(/\{(\w+)\}/g, (_, name) => values[name]);
 }
 
@@ -119,7 +135,7 @@ function createAlertSender({ env = process.env, fetchImpl = fetch } = {}) {
       const result = await request(
         "https://control.msg91.com/api/v5/flow",
         { authkey: env.MSG91_AUTH_KEY, "Content-Type": "application/json" },
-        JSON.stringify({ template_id: String(smsIds[key]), recipients: [{ mobiles: to.replace("+", ""), ...templateValues(key, vars) }] }),
+        JSON.stringify({ template_id: String(smsIds[key]), recipients: [{ mobiles: to.replace("+", ""), ...smsValues(key, vars) }] }),
       );
       if (!result.data) return result;
       // MSG91 can answer HTTP 200 with type "error".
@@ -172,4 +188,4 @@ function createAlertSender({ env = process.env, fetchImpl = fetch } = {}) {
   };
 }
 
-module.exports = { TEMPLATES, CHANNELS, normalizeMobile, templateValues, renderAlert, createAlertSender };
+module.exports = { TEMPLATES, CHANNELS, normalizeMobile, dltTag, templateValues, smsValues, renderAlert, createAlertSender };

@@ -179,7 +179,7 @@ function sniff(data) {
 
 function createProxyDesk(deps) {
   const {
-    db, config, sendJson, readBody, getAuthUser, canSeeAll, isUuid, isMasterTestUser, notify, portalUrl, writeAuditLog,
+    db, config, sendJson, readBody, getAuthUser, canSeeAll, isUuid, isMasterTestUser, notify, emailDesk = async () => [], portalUrl, writeAuditLog,
     createRazorpayOrder, verifyRazorpayPaymentSignature, encryptBuffer, decryptBuffer, encryptText, decryptText, rateLimit, clientIp,
     enrolmentMatches = async () => true,
     fetchImpl = (...args) => fetch(...args),
@@ -284,14 +284,24 @@ function createProxyDesk(deps) {
     if (p.whatsapp_on) await queueAlert(c, b?.id || null, p.id, phone, "whatsapp", template, values);
   }
 
-  /** Tell the LC desk: every admin, plus the numbers in LC_DESK_PHONES when `what` is given. */
-  async function tellLC(c, { title, body, b = null, link, what }) {
+  /** Extra inboxes for the LC desk, on top of every admin account's own email. */
+  const deskEmails = (team = []) => {
+    const have = new Set(team.map((p) => String(p.email || "").toLowerCase()));
+    return [...new Set(String(env.LC_DESK_EMAILS || "").split(",").map((x) => x.trim().toLowerCase()).filter((x) => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(x)))].filter((x) => !have.has(x));
+  };
+
+  /**
+   * Tell the LC desk: every admin in the app and by email, plus LC_DESK_EMAILS.
+   * `what` marks work for LC to do, which also goes by SMS and WhatsApp. `email: false` keeps routine news in the app.
+   */
+  async function tellLC(c, { title, body, b = null, link, what, email = true }) {
     const team = await admins(c);
     const target = link || (b ? `/admin/proxy/b/${b.id}` : "/admin/proxy");
     c.after.push(() => notify({
       eventType: "proxy_desk", title, message: body, recipients: team.map((p) => ({ userId: p.id, name: p.name, email: p.email, phone: p.phone, role: p.role })),
-      payload: { targetUrl: target, actionType: "GENERIC_NAV", actionPayload: {}, code: b?.code }, sendEmail: Boolean(what), ctaLabel: "Open Dispatch", ctaUrl: portalUrl(target), priority: what ? "high" : "normal",
+      payload: { targetUrl: target, actionType: "GENERIC_NAV", actionPayload: {}, code: b?.code }, sendEmail: email, ctaLabel: "Open Dispatch", ctaUrl: portalUrl(target), priority: what ? "high" : "normal",
     }));
+    if (email) c.after.push(() => emailDesk({ to: deskEmails(team), title, message: body, ctaLabel: "Open Dispatch", ctaUrl: portalUrl(target) }));
     if (!what) return;
     for (const phone of new Set([...team.map((p) => normalizeMobile(p.phone)).filter(Boolean), ...deskPhones()])) {
       for (const channel of ["sms", "whatsapp"]) await queueAlert(c, b?.id || null, null, phone, channel, "lc_action", { what, code: b?.code || "-" });
@@ -518,7 +528,7 @@ function createProxyDesk(deps) {
     const what = to === "reached" ? "Proxy has reached court" : "Proxy is in the courtroom";
     await c.log(b, what);
     await tell(c, b.booker_id, { title: what, body: `${b.code}: ${b.court}`, b, email: false, ...(to === "reached" ? { template: "proxy_at_court", vars: { court: b.court } } : {}) });
-    await tellLC(c, { title: what, body: b.code, b });
+    await tellLC(c, { title: what, body: b.code, b, email: false });
   }
 
   async function me(c) {
@@ -644,7 +654,14 @@ function createProxyDesk(deps) {
   on("POST", "/test-alert", "any", async ({ c, u }) => {
     if (!rateLimit(`ph-test:${u.id}`, { windowMs: HOUR, max: 3 }).allowed) fail("You can send 3 test alerts an hour.", 429);
     const p = await person(c, u.id);
-    const phone = normalizeMobile(p.phone) || fail("Add a mobile number first.");
+    const phone = normalizeMobile(p.phone);
+    if (u.admin) {
+      const to = [p.email, ...deskEmails([p])].filter(Boolean);
+      const results = await emailDesk({ to, title: "Test alert from Proxy Hub", message: "LC desk emails are working. New bookings and tasks for LC will arrive here.", ctaLabel: "Open Dispatch", ctaUrl: portalUrl("/admin/proxy") });
+      const bad = results.filter((r) => !r.ok);
+      if (bad.length) fail(`The test email was not sent. ${bad[0].reason === "email-provider-not-ready" ? "Add the Resend settings in Render first." : bad[0].reason || "Check the Resend settings in Render."}`, 502);
+      if (!phone) return {};
+    } else if (!phone) fail("Add a mobile number first.");
     for (const channel of ["sms", "whatsapp"]) if (u.admin || p[`${channel}_on`]) await queueAlert(c, null, u.id, phone, channel, "lc_message", { code: "TEST" });
     c.after.push(async () => undefined);
     return {};
@@ -737,7 +754,7 @@ function createProxyDesk(deps) {
       appearing_for: text(d.appearing_for, "appearing for", 0, 80), instructions: text(d.instructions, "instructions", b.work === "other" ? 10 : 0, 4000) });
     await c.log(b, "Updated the booking details");
     if (b.proxy_id) await tell(c, b.proxy_id, { title: "Booking details updated", body: `${b.code}: check the courtroom, item number and instructions.`, b });
-    if (b.status !== "draft") await tellLC(c, { title: "Booking details updated", body: b.code, b });
+    if (b.status !== "draft") await tellLC(c, { title: "Booking details updated", body: b.code, b, email: false });
     return fullView(c, id);
   });
 
@@ -832,7 +849,7 @@ function createProxyDesk(deps) {
     if (d.received === true) {
       await c.set(b.id, { payout: "received" });
       await c.log(b, "Confirmed the payout was received");
-      await tellLC(c, { title: "Payout received", body: `${b.code}: ${u.name}`, b });
+      await tellLC(c, { title: "Payout received", body: `${b.code}: ${u.name}`, b, email: false });
     } else {
       const note = text(d.note, "what is wrong", 5, 500);
       await c.set(b.id, { payout: "problem", payout_note: note });
@@ -871,7 +888,7 @@ function createProxyDesk(deps) {
     await c.log(b, `Removed ${f.kind === "order" ? "an order file" : "a paper"} before it was shared`);
     return {};
   });
-  on("GET", "/files/:id", "any", async ({ c, u, id, res }) => {
+  async function sendFile({ c, u, id, res, save }) {
     const f = (await c.get("SELECT * FROM ph_files WHERE id = $1", id)) || fail("File not found.", 404);
     let { name } = f;
     if (f.kind === "id") { if (!u.admin && f.user_id !== u.id) fail("File not found.", 404); } else {
@@ -882,9 +899,21 @@ function createProxyDesk(deps) {
       name = seen.name;
     }
     const ext = { "application/pdf": ".pdf", "image/jpeg": ".jpg", "image/png": ".png" }[f.mime];
-    res.writeHead(200, { "Content-Type": f.mime, "Content-Disposition": `inline; filename="${name.toLowerCase().endsWith(ext) ? name : name + ext}"`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+    res.writeHead(200, { "Content-Type": f.mime, "Content-Disposition": `${save ? "attachment" : "inline"}; filename="${name.toLowerCase().endsWith(ext) ? name : name + ext}"`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
     res.end(decryptBuffer(f.data));
     return undefined;
+  }
+  on("GET", "/files/:id", "any", sendFile);
+  /** The Android app hands downloads to the phone's browser, which has no sign-in. It gets a link that works for 10 minutes, for this file and person only. */
+  on("POST", "/files/:id/link", "any", async ({ u, id }) => ({ url: `${PREFIX}/files/${id}/save?t=${encodeURIComponent(encryptText(JSON.stringify({ purpose: "ph-file", file: id, user: u.id, until: Date.now() + 10 * MIN })))}` }));
+  on("GET", "/files/:id/save", null, async ({ id, q, res }) => {
+    let t = null;
+    try { t = JSON.parse(decryptText(q.get("t") || "")); } catch { /* Not one of our links. */ }
+    if (t?.purpose !== "ph-file" || t.file !== id || !(t.until > Date.now())) fail("This link has expired. Open the file again in Legal Connect.", 403);
+    const p = await person(read(null), t.user);
+    if (!p || p.account_status === "suspended") fail("File not found.", 404);
+    const u = { id: p.id, name: p.name, role: p.role, email: p.email, admin: Boolean(canSeeAll(p)) };
+    return sendFile({ c: read(u), u, id, res, save: true });
   });
 
   /* ---- questions and answers, always through LC ---- */
@@ -1116,7 +1145,7 @@ function createProxyDesk(deps) {
   });
   on("GET", "/admin/settings", "admin", async ({ c }) => ({
     prices: await c.setting("prices"), tiers: Object.fromEntries(Object.entries(TIERS).map(([key, tier]) => [key, tier.label])), platform_total: PLATFORM_CHARGE_TOTAL_INR, offer_minutes: await c.setting("offer_minutes"),
-    courts: await c.all("SELECT * FROM ph_courts ORDER BY id"), channels: alerts.status(), desk_phones: deskPhones().length, admin_phones: (await admins(c)).filter((p) => normalizeMobile(p.phone)).length,
+    courts: await c.all("SELECT * FROM ph_courts ORDER BY id"), channels: alerts.status(), desk_emails: [...(await admins(c)).map((p) => p.email).filter(Boolean), ...deskEmails(await admins(c))], desk_phones: deskPhones().length, admin_phones: (await admins(c)).filter((p) => normalizeMobile(p.phone)).length,
     payments: { live: paymentsLive, webhook: Boolean(config.razorpayWebhookSecret), test_key: String(config.razorpayKeyId || "").startsWith("rzp_test_") }, email: config.emailProvider === "resend" && Boolean(config.resendApiKey) && Boolean(config.fromEmail),
     templates: Object.entries(TEMPLATES).map(([key, template]) => ({ key, text: template.text })),
     log: await c.all("SELECT a.id, a.channel, a.template, a.status, a.error, a.created_at, b.code FROM ph_alerts a LEFT JOIN ph_bookings b ON b.id = a.booking_id ORDER BY a.id DESC LIMIT 25"),
@@ -1241,7 +1270,7 @@ function createProxyDesk(deps) {
     return true;
   }
 
-  return { ensureSchema, handle, sweep, deliver, start, onWebhook, accountVerified };
+  return { ensureSchema, handle, sweep, deliver, start, onWebhook, accountVerified, deskEmails };
 }
 
 module.exports = { createProxyDesk, redact, hasContact, tierFor, priceOf, cancelQuote, WORK, OUTCOMES, TIERS };
