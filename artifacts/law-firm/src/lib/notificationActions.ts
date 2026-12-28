@@ -207,13 +207,16 @@ export function resolveNotificationAction(
     tab: str(payload.tab),
   };
 
+  // Alerts from missions posted before the LC-managed Proxy Hub open the earlier screen.
+  if (eventType !== "proxy_desk" && targetUrl.split("?")[0] === "/advocate/proxy") targetUrl = targetUrl.replace("/advocate/proxy", "/advocate/proxy/classic");
+
   // Role-safe redirects for shared event types
   if (role === "advocate" && ["/client", "/client/updates", "/client/book", "/client/engagement"].includes(targetUrl.split("?")[0])) {
     targetUrl = eventType.includes("proxy")
-      ? withQuery("/advocate/proxy", { taskId: actionPayload.taskId })
+      ? withQuery("/advocate/proxy/classic", { taskId: actionPayload.taskId })
       : withQuery("/advocate", { caseId: actionPayload.caseId, bookingId: actionPayload.bookingId });
   }
-  if (role === "admin") {
+  if (role === "admin" && eventType !== "proxy_desk") {
     targetUrl = adminDeepLink(eventType, explicitType, actionPayload, targetUrl);
   }
   if (role === "intern" && (targetUrl.startsWith("/client") || targetUrl.startsWith("/advocate") || targetUrl.startsWith("/admin"))) {

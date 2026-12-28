@@ -6,7 +6,7 @@ type LegalDocKind = "privacy" | "terms" | "refund" | "disclaimer" | "contact";
 const docs: Record<LegalDocKind, { title: string; updated: string; sections: Array<{ heading: string; body: string[] }> }> = {
   privacy: {
     title: "Privacy Policy",
-    updated: "1 August 2026",
+    updated: "28 December 2026",
     sections: [
       {
         heading: "Who we are",
@@ -25,6 +25,13 @@ const docs: Record<LegalDocKind, { title: string; updated: string; sections: Arr
         ],
       },
       {
+        heading: "Proxy Hub",
+        body: [
+          "The booking advocate and the proxy see each other's name and enrolment details. Phone numbers, email addresses and UPI IDs are seen only by Legal Connect.",
+          "Legal Connect staff read messages, papers, reports and orders before sharing them, so that contact details and unsuitable content are not passed on. Papers and orders are stored encrypted.",
+        ],
+      },
+      {
         heading: "How we use data",
         body: [
           "To authenticate portals, assign counsel, supervise case communications, process fees, send service notifications, and improve reliability.",
@@ -35,7 +42,7 @@ const docs: Record<LegalDocKind, { title: string; updated: string; sections: Arr
         heading: "Sharing",
         body: [
           "Payment processing with Razorpay, transactional email providers (currently Resend), and cloud document storage where configured.",
-          "SMS or WhatsApp providers are used only if separately enabled by Legal Connect operations; email OTP is the default verification channel at launch.",
+          "SMS and WhatsApp providers receive your mobile number, the booking code, court, hearing time and similar short details to deliver booking alerts. Case titles, instructions and messages are not included. You can turn these alerts off in Account.",
           "Law enforcement or regulators only when required by applicable Indian law.",
         ],
       },
@@ -56,7 +63,7 @@ const docs: Record<LegalDocKind, { title: string; updated: string; sections: Arr
   },
   terms: {
     title: "Terms of Use",
-    updated: "4 September 2026",
+    updated: "28 December 2026",
     sections: [
       {
         heading: "Service",
@@ -70,6 +77,15 @@ const docs: Record<LegalDocKind, { title: string; updated: string; sections: Arr
         body: [
           "You must provide accurate identity information for your role. Admin accounts are issued only by Legal Connect.",
           "You are responsible for keeping credentials secure and for activity under your account.",
+        ],
+      },
+      {
+        heading: "Proxy Hub bookings",
+        body: [
+          "The price shown before payment includes the proxy's fee, the platform fee and GST. Legal Connect assigns a verified advocate, who may accept or decline. A booking is confirmed only when a proxy accepts.",
+          "The booking advocate is responsible for true instructions and for having authority in the matter. The proxy must check for conflicts of interest before accepting, and remains responsible for their own conduct in court.",
+          "After Legal Connect shares the hearing report, the booking advocate can confirm the work or raise an issue. If neither happens within the time shown on the booking, the work is treated as confirmed and the proxy's fee becomes due.",
+          "Advocates must not share contact details or arrange the same work outside Legal Connect through a booking.",
         ],
       },
       {
@@ -97,12 +113,21 @@ const docs: Record<LegalDocKind, { title: string; updated: string; sections: Arr
   },
   refund: {
     title: "Refund Policy",
-    updated: "4 September 2026",
+    updated: "28 December 2026",
     sections: [
+      {
+        heading: "Proxy Hub bookings",
+        body: [
+          "Full refund if you cancel before a proxy confirms, if you cancel more than 24 hours before the hearing, or if no proxy is confirmed before the hearing.",
+          "If you cancel within 24 hours of the hearing after a proxy has confirmed, the proxy's fee is refunded. The platform fee and GST are kept.",
+          "Once the proxy has reached court, the booking cannot be cancelled. If the proxy did not appear or the work was not done, raise an issue in the booking. Legal Connect reviews it with both sides and may refund the proxy's fee or the full amount.",
+          "Refunds go to the original payment method. Banks usually take 5 to 7 working days after Legal Connect sends them.",
+        ],
+      },
       {
         heading: "When refunds apply",
         body: [
-          "If a paid booking or ProxyHub mission cannot be fulfilled because of a platform failure before work starts, you may request a refund.",
+          "If any other paid booking or earlier ProxyHub mission cannot be fulfilled because of a platform failure before work starts, you may request a refund.",
           "Chamber Vault subscription renewals may be cancelled before the next billing period; unused days in a started period are generally not prorated unless required by law or approved by Admin.",
         ],
       },
@@ -156,6 +181,7 @@ const docs: Record<LegalDocKind, { title: string; updated: string; sections: Arr
         heading: "How to reach Legal Connect",
         body: [
           "Clients: use the Grievance flow in the client portal for a matter already on the platform, or sign in and open an intake.",
+          "Proxy Hub: message Legal Connect from inside your booking. It is the quickest way to reach the desk.",
           "Advocates and institutions: sign in to your workspace, or write to the support address configured for your account.",
           "Privacy and data requests: use the in-app Grievance flow or the account administrator for your workspace.",
         ],

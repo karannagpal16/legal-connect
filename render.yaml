@@ -20,6 +20,22 @@ services:
       # Public launch: master card off unless explicitly re-enabled in the Render dashboard.
       - key: ALLOW_MASTER_TEST_LOGIN
         value: "false"
+      # "proxy_hub" shows only Proxy Hub to the public. Change to "full" and redeploy to bring everything back.
+      - key: LAUNCH_MODE
+        value: proxy_hub
+      # Proxy Hub alerts. See docs/PROXY_HUB_LAUNCH.md. Leave empty until the provider account is approved.
+      - key: LC_DESK_EMAILS
+        sync: false
+      - key: LC_DESK_PHONES
+        sync: false
+      - key: MSG91_AUTH_KEY
+        sync: false
+      - key: SMS_TEMPLATE_IDS
+        sync: false
+      - key: WHATSAPP_ACCESS_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
       - key: DATABASE_URL
         sync: false
       - key: PUBLIC_APP_URL

@@ -62,6 +62,10 @@ interface AuthContextValue {
 const STORAGE_KEY = "legal-connect-auth";
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+/** Emails a code, then sets a new password with it. */
+export const requestResetCode = (email: string) => authRequest("/api/auth/request-code", { method: "POST", body: JSON.stringify({ email }) });
+export const resetPassword = (input: { email: string; code: string; password: string }) => authRequest("/api/auth/strict/reset-password", { method: "POST", body: JSON.stringify(input) });
+
 export function normaliseRole(role?: string | null): AppRole {
   if (role === "rna" || role === "admin") return "admin";
   if (role === "advocate" || role === "intern") return role;

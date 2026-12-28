@@ -11,7 +11,8 @@ type DemoSurface =
   | "intern-ai"
   | "court-tracker"
   | "judges-roster"
-  | "court-radar";
+  | "court-radar"
+  | "lawbot";
 
 const COPY: Record<DemoSurface, {
   title: string;
@@ -73,6 +74,12 @@ const COPY: Record<DemoSurface, {
     primaryHref: "/advocate/cases",
     primaryLabel: "Open Case Diary",
   },
+  lawbot: {
+    title: "LawBot is coming soon",
+    body: "Legal Connect is opening with Proxy Hub. LawBot will follow in a later release.",
+    primaryHref: "/app",
+    primaryLabel: "Back to my workspace",
+  },
   "court-radar": {
     title: "Authorized real-time court status is coming soon",
     body: "Court Radar is a future integration. Phase 1 does not scrape, infer, or display unofficial District Court cause lists or CIS boards.",
@@ -94,7 +101,7 @@ export function DemoFeatureGate({ surface }: { surface: DemoSurface }) {
           <Link href={copy.primaryHref} className="lc-button lc-button-primary">
             <ShieldCheck /> {copy.primaryLabel} <ArrowRight />
           </Link>
-          <Link href="/client" className="lc-button">Client home</Link>
+          {surface === "lawbot" ? null : <Link href="/client" className="lc-button">Client home</Link>}
         </div>
       </div>
     </section>
@@ -135,6 +142,10 @@ export function ClientCaseTracker() {
 
 export function AdvocateJudges() {
   return <DemoFeatureGate surface="judges-roster" />;
+}
+
+export function LawBotComingSoon() {
+  return <DemoFeatureGate surface="lawbot" />;
 }
 
 export function CourtRadarComingSoon() {

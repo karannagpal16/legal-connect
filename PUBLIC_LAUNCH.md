@@ -1,5 +1,7 @@
 # Public launch checklist (Render only)
 
+> The 1 January 2027 launch is **Proxy Hub only**. Follow [docs/PROXY_HUB_LAUNCH.md](docs/PROXY_HUB_LAUNCH.md). The rest of this page describes the full product (`LAUNCH_MODE=full`).
+
 Host: `https://legal-connect.in` / `https://legal-connect-7ewz.onrender.com`  
 Do **not** deploy to Vercel.
 

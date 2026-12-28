@@ -28,6 +28,9 @@ function retainSpaAssets(): Plugin {
 
 export default defineConfig({
   base: basePath,
+  define: {
+    "import.meta.env.VITE_LAUNCH_MODE": JSON.stringify((process.env.LAUNCH_MODE || "proxy_hub").trim().toLowerCase()),
+  },
   plugins: [
     react(),
     tailwindcss(),
