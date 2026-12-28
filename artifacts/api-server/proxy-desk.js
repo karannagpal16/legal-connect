@@ -31,10 +31,15 @@ const WORK = {
   appearance: "Appearance",
   mention: "Mention matter",
   filing: "File or collect document",
+  counter_filing: "Counter filing of originals",
   argue: "Argue short matter",
   other: "Other work",
 };
 const OUTCOMES = ["Adjourned", "Passed over, then heard", "Heard", "Order reserved", "Not taken up", "Work done", "Could not be done"];
+/** Counter filing: A e-files from their own login, then the proxy files the signed originals at that court's counter. */
+const FILING_OUTCOMES = ["Filed", "Filed, objections raised", "Not accepted", "Could not be done"];
+const FILED = FILING_OUTCOMES.slice(0, 2);
+
 const TIERS = {
   standard: { label: "Next day or later", price: 499 },
   priority: { label: "Same day", price: 799 },
@@ -71,6 +76,8 @@ const SCHEMA = [
     report jsonb, report_returned text, report_shared_at timestamptz, order_due boolean NOT NULL DEFAULT false,
     issue text, resolution text, cancel_reason text, expired boolean NOT NULL DEFAULT false, nudged text NOT NULL DEFAULT '',
     created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), closed_at timestamptz)`,
+  `ALTER TABLE ph_bookings ADD COLUMN IF NOT EXISTS filing jsonb`,
+  `ALTER TABLE ph_bookings ADD COLUMN IF NOT EXISTS prefer_id uuid`,
   `CREATE INDEX IF NOT EXISTS ph_bookings_status_idx ON ph_bookings (status, hearing_at)`,
   `CREATE INDEX IF NOT EXISTS ph_bookings_booker_idx ON ph_bookings (booker_id)`,
   `CREATE INDEX IF NOT EXISTS ph_bookings_proxy_idx ON ph_bookings (proxy_id)`,
@@ -132,6 +139,19 @@ const indiaDay = (value) => new Date(value).toLocaleDateString("en-CA", { timeZo
 const when = (value) => new Date(value).toLocaleString("en-IN", { timeZone: IST, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 /** Short form that fits the 30-character limit of an SMS value. */
 const shortTime = (value) => new Date(value).toLocaleString("en-IN", { timeZone: IST, day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+const realDate = (value) => { const at = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T12:00:00Z`) : NaN; return !Number.isNaN(Number(at)) && at.toISOString().slice(0, 10) === value; };
+/** Courier, e-filing and diary numbers can look like phone numbers, so they are checked here and never masked later. */
+function reference(value, name, min, max) {
+  const out = text(value, name, min, max);
+  if (hasContact(out)) fail(`Enter ${name} without a phone number, email or link. If a reference looks like a phone number, write it as REF/ followed by the number.`, 422);
+  return out;
+}
+/** The last day to file, counting Monday to Friday. Court holidays are not known here. */
+function fileBy(acceptedOn, days) {
+  const day = new Date(`${acceptedOn}T12:00:00Z`);
+  for (let left = days; left > 0;) { day.setUTCDate(day.getUTCDate() + 1); if (day.getUTCDay() % 6) left -= 1; }
+  return day.toISOString().slice(0, 10);
+}
 const niceDate = (value) => value.split("-").reverse().join("-");
 const ms = (value) => new Date(value).getTime();
 
@@ -197,7 +217,7 @@ function createProxyDesk(deps) {
       const courts = await db.query("SELECT count(*)::int AS n FROM ph_courts");
       if (!courts.rows[0].n) for (const name of COURTS) await db.query("INSERT INTO ph_courts (name) VALUES ($1) ON CONFLICT DO NOTHING", [name]);
       const prices = Object.fromEntries(Object.entries(TIERS).map(([key, tier]) => [key, tier.price]));
-      await db.query("INSERT INTO ph_settings (key, value) VALUES ('prices', $1), ('offer_minutes', '30') ON CONFLICT DO NOTHING", [JSON.stringify(prices)]);
+      await db.query("INSERT INTO ph_settings (key, value) VALUES ('prices', $1), ('offer_minutes', '30'), ('filing_days', '7') ON CONFLICT DO NOTHING", [JSON.stringify(prices)]);
     })().catch((error) => { schemaReady = null; throw error; });
     return schemaReady;
   }
@@ -357,6 +377,8 @@ function createProxyDesk(deps) {
   const label = (b) => `${WORK[b.work]} at ${b.court}, ${when(b.hearing_at)}`;
   const own = async (c, id) => { const b = await locked(c, id); return b.booker_id === c.u.id ? b : fail("Booking not found.", 404); };
   const mine = async (c, id) => { const b = await locked(c, id); return b.proxy_id && b.proxy_id === c.u.id ? b : fail("Booking not found.", 404); };
+  // A new proxy does not have the originals: they must be sent and received again.
+  const newHands = (b) => (b.filing ? { filing: JSON.stringify({ ...b.filing, tracking: undefined, sent_at: undefined, received_at: undefined }) } : {});
   const endOffer = (c, id, status, reason = null) => c.all("UPDATE ph_offers SET status = $2, reason = $3, replied_at = now() WHERE booking_id = $1 AND status IN ('offered', 'accepted')", id, status, reason);
   const hasOrder = async (c, id) => Boolean(await c.get("SELECT 1 AS x FROM ph_files WHERE booking_id = $1 AND kind = 'order' AND status <> 'returned' LIMIT 1", id));
   const shareFiles = (c, id, kind) => c.all("UPDATE ph_files SET status = 'shared' WHERE booking_id = $1 AND kind = $2 AND status = 'pending'", id, kind);
@@ -422,6 +444,7 @@ function createProxyDesk(deps) {
       const here = p.courts.length ? p.courts.includes(b.court_id) : String(p.practice_courts || "").toLowerCase().includes(courtWord);
       const count = done[p.id] || 0;
       const notes = [
+        p.id === b.prefer_id ? "The advocate asked for this proxy" : null,
         here ? "Practises at this court" : "Does not list this court",
         p.available ? null : "Marked unavailable",
         clash ? `Clash: ${clash.court} at ${when(clash.hearing_at)}` : sameDay ? `${sameDay} other matter${sameDay > 1 ? "s" : ""} that day` : "Free that day",
@@ -430,7 +453,7 @@ function createProxyDesk(deps) {
         `${count} completed`,
       ].filter(Boolean);
       const blocked = Boolean(clash) || !p.available;
-      return { id: p.id, name: p.name, enrol: p.enrol, phone: p.phone, here, blocked, notes, score: (here ? 100 : 0) - (blocked ? 500 : 0) - sameDay * 5 - (past[p.id] ? 50 : 0) - (readyToWork(p) ? 0 : 20) + Math.min(count, 10) };
+      return { id: p.id, name: p.name, enrol: p.enrol, phone: p.phone, here, blocked, notes, score: (p.id === b.prefer_id ? 150 : 0) + (here ? 100 : 0) - (blocked ? 500 : 0) - sameDay * 5 - (past[p.id] ? 50 : 0) - (readyToWork(p) ? 0 : 20) + Math.min(count, 10) };
     }).sort((a, z) => z.score - a.score);
   }
 
@@ -465,7 +488,7 @@ function createProxyDesk(deps) {
     const v = {
       id: b.id, code: b.code, side, status: b.status, court: b.court, court_id: b.court_id, hearing_at: b.hearing_at, work: b.work, work_label: WORK[b.work], tier: b.tier,
       case_title: clean(b.case_title), courtroom: clean(b.courtroom), item_no: clean(b.item_no), proxy_fee: b.proxy_fee, order_due: b.order_due, free: b.payment === "free",
-      created_at: b.created_at, updated_at: b.updated_at, urgent: ms(b.hearing_at) - Date.now() < DAY && !DONE.includes(b.status),
+      filing: b.filing, created_at: b.created_at, updated_at: b.updated_at, urgent: ms(b.hearing_at) - Date.now() < DAY && !DONE.includes(b.status),
     };
     if (accepted) Object.assign(v, { case_no: clean(b.case_no), appearing_for: clean(b.appearing_for), instructions: clean(b.instructions) });
     if (side !== "proxy") {
@@ -485,7 +508,7 @@ function createProxyDesk(deps) {
         upi: b.proxy_id ? upiFor(proxy) : null, pending_msgs: pending.n, demo_payment: String(b.payment_id || "").startsWith("DEMO-") });
     }
     if (b.report && (side !== "booker" || b.report_shared_at)) {
-      v.report = { outcome: b.report.outcome, next_date: b.report.next_date, note: side === "booker" ? b.report.shared_note : b.report.note, returned: side === "booker" ? null : b.report_returned };
+      v.report = { outcome: b.report.outcome, diary_no: b.report.diary_no, next_date: b.report.next_date, note: side === "booker" ? b.report.shared_note : b.report.note, returned: side === "booker" ? null : b.report_returned };
     }
     if (!full) return v;
     v.files = accepted ? await filesFor(c, b, side, "brief") : [];
@@ -525,7 +548,8 @@ function createProxyDesk(deps) {
     need(b, from);
     if (production && ms(b.hearing_at) - Date.now() > 12 * HOUR) fail("You can update this from 12 hours before the hearing.", 409);
     await c.set(b.id, { status: to });
-    const what = to === "reached" ? "Proxy has reached court" : "Proxy is in the courtroom";
+    if (to === "reached" && b.filing && !b.filing.received_at) fail("The originals must be marked as received first.", 409);
+    const what = to === "reached" ? "Proxy has reached court" : b.filing ? "Proxy is at the filing counter" : "Proxy is in the courtroom";
     await c.log(b, what);
     await tell(c, b.booker_id, { title: what, body: `${b.code}: ${b.court}`, b, email: false, ...(to === "reached" ? { template: "proxy_at_court", vars: { court: b.court } } : {}) });
     await tellLC(c, { title: what, body: b.code, b, email: false });
@@ -598,7 +622,7 @@ function createProxyDesk(deps) {
   on("GET", "/config", null, async ({ c }) => {
     const prices = await c.setting("prices");
     return {
-      courts: await c.all("SELECT id, name FROM ph_courts WHERE active ORDER BY id"), work: WORK, outcomes: OUTCOMES,
+      courts: await c.all("SELECT id, name FROM ph_courts WHERE active ORDER BY id"), work: WORK, outcomes: OUTCOMES, filing_outcomes: FILING_OUTCOMES, filing_days: Number(await c.setting("filing_days")),
       prices: Object.fromEntries(Object.keys(TIERS).map((key) => [key, { label: TIERS[key].label, ...priceOf(key, prices) }])),
       confirm_hours: confirmHours, lead_minutes: LEAD_MINUTES, test_payments: !paymentsLive && !production, early_checkin: !production,
     };
@@ -691,11 +715,19 @@ function createProxyDesk(deps) {
     const title = text(d.case_title, "the case title", 3, 200);
     const instructions = text(d.instructions, "instructions", 0, 4000);
     if (d.work === "other" && instructions.length < 10) fail("Describe the work in the instructions.");
+    let filing = null;
+    if (d.work === "counter_filing") {
+      if (!realDate(d.accepted_on)) fail("Enter the date the court accepted your e-filing.");
+      if (d.accepted_on > indiaDay(Date.now())) fail("E-file first. Then book the counter filing once the court accepts it online.");
+      if (d.limitation_ok !== true) fail("Confirm that limitation is not about to expire. If it is, file it yourself.");
+      filing = { efiling_no: reference(d.efiling_no, "the e-filing number", 3, 60), accepted_on: d.accepted_on, file_by: fileBy(d.accepted_on, Number(await c.setting("filing_days"))) };
+    }
+    const earlier = d.prefer_from ? await c.get("SELECT proxy_id FROM ph_bookings WHERE id = $1 AND booker_id = $2", Number(d.prefer_from) || 0, u.id) : null;
     const tier = tierFor(at);
     const price = priceOf(tier, await c.setting("prices"));
-    const row = await c.get(`INSERT INTO ph_bookings (booker_id, court_id, hearing_at, work, tier, case_title, case_no, courtroom, item_no, appearing_for, instructions, proxy_fee, platform_fee, gst, total)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`, u.id, court.id, new Date(at), d.work, tier, title, text(d.case_no, "case number", 0, 80), text(d.courtroom, "courtroom", 0, 40),
-    text(d.item_no, "item number", 0, 20), text(d.appearing_for, "appearing for", 0, 80), instructions, price.proxy_fee, price.platform_fee, price.gst, price.total);
+    const row = await c.get(`INSERT INTO ph_bookings (booker_id, court_id, hearing_at, work, tier, case_title, case_no, courtroom, item_no, appearing_for, instructions, proxy_fee, platform_fee, gst, total, filing, prefer_id)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id`, u.id, court.id, new Date(at), d.work, tier, title, text(d.case_no, "case number", 0, 80), text(d.courtroom, "courtroom", 0, 40),
+    text(d.item_no, "item number", 0, 20), text(d.appearing_for, "appearing for", 0, 80), instructions, price.proxy_fee, price.platform_fee, price.gst, price.total, filing && JSON.stringify(filing), earlier?.proxy_id || null);
     await c.set(row.id, { code: `PH-${1000 + row.id}` });
     await c.log(row, "Created the booking");
     return fullView(c, row.id);
@@ -803,6 +835,7 @@ function createProxyDesk(deps) {
     await c.log(b, "Accepted and declared no conflict of interest");
     await tell(c, b.booker_id, { title: "Proxy confirmed", body: `${b.code}: ${p.name} (${p.enrol}) will appear.`, b, template: "proxy_confirmed", vars: { name: p.name.replace(/^adv(ocate|\.)?\s+/i, ""), enrol: p.enrol, court: b.court, time: shortTime(b.hearing_at) } });
     await tellLC(c, { title: "Proxy confirmed", body: `${b.code}: ${p.name}`, b });
+    if (b.filing) await tellLC(c, { title: "Tell the advocate where to send the originals", body: `${b.code}: ask ${p.name} for the address, then message the booking advocate.`, b, what: "Send address for originals" });
     return fullView(c, id);
   });
   on("POST", "/bookings/:id/decline", "advocate", async ({ c, u, d, id }) => {
@@ -820,24 +853,46 @@ function createProxyDesk(deps) {
     need(b, "confirmed", "reached");
     const reason = text(d.reason, "a reason", 5, 500);
     await endOffer(c, b.id, "withdrawn", reason);
-    await c.set(b.id, { status: "queued", proxy_id: null, nudged: "" });
+    await c.set(b.id, { status: "queued", proxy_id: null, nudged: "", ...newHands(b) });
     await c.log(b, `Withdrew: ${reason}`);
     await tell(c, b.booker_id, { title: "Your proxy has withdrawn", body: `${b.code}: LC is arranging a replacement.`, b, template: "proxy_changed" });
     await tellLC(c, { title: "URGENT: proxy withdrew", body: `${b.code}: ${label(b)}`, b, what: "URGENT: proxy withdrew" });
     return {};
+  });
+  /** The signed originals: A says they are on the way, the proxy says they arrived. */
+  on("POST", "/bookings/:id/originals", "advocate", async ({ c, u, d, id }) => {
+    const b = await locked(c, id);
+    if (!b.filing || ![b.booker_id, b.proxy_id].includes(u.id)) fail("Booking not found.", 404);
+    need(b, "confirmed");
+    if (b.booker_id === u.id) {
+      if (b.filing.received_at) fail("The proxy already has the originals.", 409);
+      const tracking = reference(d.tracking, "the courier name and tracking number", 3, 120);
+      await c.set(b.id, { filing: JSON.stringify({ ...b.filing, tracking, sent_at: new Date() }) });
+      await c.log(b, `Sent the originals: ${tracking}`);
+      await tell(c, b.proxy_id, { title: "Originals are on the way", body: `${b.code}: open the booking and mark them received when they arrive.`, b });
+    } else {
+      if (d.checked !== true) fail("Count the pages and check the signatures first.");
+      await c.set(b.id, { filing: JSON.stringify({ ...b.filing, received_at: new Date() }) });
+      await c.log(b, "Received the originals and checked them");
+      await tell(c, b.booker_id, { title: "Your proxy has the originals", body: `${b.code}: they are ready to be filed.`, b });
+    }
+    return fullView(c, id);
   });
   on("POST", "/bookings/:id/progress", "advocate", async ({ c, d, id }) => { await progress(c, await mine(c, id), d.to); return fullView(c, id); });
 
   on("POST", "/bookings/:id/report", "advocate", async ({ c, d, id }) => {
     const b = await mine(c, id);
     need(b, "in_court");
-    if (!OUTCOMES.includes(d.outcome)) fail("Choose the outcome.");
-    if (d.next_date && !/^\d{4}-\d{2}-\d{2}$/.test(d.next_date)) fail("Choose a valid next date.");
+    if (!(b.filing ? FILING_OUTCOMES : OUTCOMES).includes(d.outcome)) fail("Choose the outcome.");
+    const filed = b.filing && FILED.includes(d.outcome);
+    const diary = b.filing ? { diary_no: reference(d.diary_no, "the diary or filing number", filed ? 2 : 0, 60) } : {};
+    if (d.next_date && !realDate(d.next_date)) fail("Choose a valid next date.");
     if (d.outcome === "Adjourned" && !d.next_date) fail("Enter the next date of hearing.");
     const note = text(d.note, "your note", 10, 4000);
     const attached = await hasOrder(c, b.id);
-    if (!attached && !["later", "none"].includes(d.order)) fail("Attach the order, or say that it will follow or that none was passed.");
-    await c.set(b.id, { status: "reported", order_due: !attached && d.order === "later", report: JSON.stringify({ outcome: d.outcome, next_date: d.next_date || null, note }), report_returned: null });
+    if (filed && !attached) fail("Attach a photo of the stamped receipt.");
+    if (!b.filing && !attached && !["later", "none"].includes(d.order)) fail("Attach the order, or say that it will follow or that none was passed.");
+    await c.set(b.id, { status: "reported", order_due: !attached && d.order === "later", report: JSON.stringify({ outcome: d.outcome, ...diary, next_date: d.next_date || null, note }), report_returned: null });
     await c.log(b, "Submitted the hearing report");
     await tellLC(c, { title: "Report to check", body: `${b.code}: ${d.outcome}${attached ? ", order attached" : d.order === "later" ? ", order to follow" : ""}`, b, what: "Check a hearing report" });
     return fullView(c, id);
@@ -1017,7 +1072,7 @@ function createProxyDesk(deps) {
     const reason = text(d.reason, "a reason", 3, 300);
     const proxy = b.proxy_id || (await openOffer(c, b.id))?.proxy_id;
     await endOffer(c, b.id, "released", reason);
-    await c.set(b.id, { status: "queued", proxy_id: null, nudged: "" });
+    await c.set(b.id, { status: "queued", proxy_id: null, nudged: "", ...newHands(b) });
     await c.log(b, `Released the proxy: ${reason}`);
     if (proxy) await tell(c, proxy, { title: "You have been released from this booking", body: `${b.code}: ${redact(reason)}`, b, link: "/advocate/proxy/work", template: "booking_cancelled" });
     if (b.proxy_id) await tell(c, b.booker_id, { title: "Your proxy is changing", body: `${b.code}: LC is arranging a replacement.`, b, template: "proxy_changed" });
@@ -1144,7 +1199,7 @@ function createProxyDesk(deps) {
       verification_id: p.verification_id, id_file: p.id_file, done: p.done, available: p.available, ready: readyToWork(p), suspended: p.account_status === "suspended", courts: p.courts.length ? p.courts.map((id) => names[id]).join(", ") : p.practice_courts || "" }));
   });
   on("GET", "/admin/settings", "admin", async ({ c }) => ({
-    prices: await c.setting("prices"), tiers: Object.fromEntries(Object.entries(TIERS).map(([key, tier]) => [key, tier.label])), platform_total: PLATFORM_CHARGE_TOTAL_INR, offer_minutes: await c.setting("offer_minutes"),
+    prices: await c.setting("prices"), tiers: Object.fromEntries(Object.entries(TIERS).map(([key, tier]) => [key, tier.label])), platform_total: PLATFORM_CHARGE_TOTAL_INR, offer_minutes: await c.setting("offer_minutes"), filing_days: await c.setting("filing_days"),
     courts: await c.all("SELECT * FROM ph_courts ORDER BY id"), channels: alerts.status(), desk_emails: [...(await admins(c)).map((p) => p.email).filter(Boolean), ...deskEmails(await admins(c))], desk_phones: deskPhones().length, admin_phones: (await admins(c)).filter((p) => normalizeMobile(p.phone)).length,
     payments: { live: paymentsLive, webhook: Boolean(config.razorpayWebhookSecret), test_key: String(config.razorpayKeyId || "").startsWith("rzp_test_") }, email: config.emailProvider === "resend" && Boolean(config.resendApiKey) && Boolean(config.fromEmail),
     templates: Object.entries(TEMPLATES).map(([key, template]) => ({ key, text: template.text })),
@@ -1154,6 +1209,7 @@ function createProxyDesk(deps) {
     const whole = (value, name, low, high) => { const n = Number(value); return Number.isInteger(n) && n >= low && n <= high ? n : fail(`${name} must be a whole number from ${low} to ${high}.`); };
     const prices = Object.fromEntries(Object.entries(TIERS).map(([key, tier]) => [key, whole(d.prices?.[key], `The price for “${tier.label}”`, PLATFORM_CHARGE_TOTAL_INR + 100, 100000)]));
     await c.all("UPDATE ph_settings SET value = $1 WHERE key = 'prices'", JSON.stringify(prices));
+    if (d.filing_days !== undefined) await c.all("UPDATE ph_settings SET value = $1 WHERE key = 'filing_days'", JSON.stringify(whole(d.filing_days, "Filing days", 1, 60)));
     await c.all("UPDATE ph_settings SET value = $1 WHERE key = 'offer_minutes'", JSON.stringify(whole(d.offer_minutes, "Reply time", 5, 240)));
     c.after.push(() => writeAuditLog(c.u, "proxy_desk_settings", "settings", "proxy-desk", "Proxy Hub prices or reply time changed", { prices }));
     return {};
@@ -1212,6 +1268,23 @@ function createProxyDesk(deps) {
       await tell(c, b.proxy_id, { title: "Please add the order", body: `${b.code}: the booking advocate is waiting for it.`, b, template: "report_due" });
       await tellLC(c, { title: "Order still to come", body: b.code, b });
     }));
+    // Two days before the last date to file, everyone involved hears about it once.
+    const today = indiaDay(Date.now());
+    await each(`SELECT id FROM ph_bookings WHERE filing IS NOT NULL AND status IN ('queued', 'offered', 'confirmed') AND (filing->>'file_by')::date <= '${today}'::date + 2 AND nudged NOT LIKE '%F%'`, (c, b) => once(c, b, "F", async () => {
+      const last = `${b.code}: file at ${b.court} by ${niceDate(b.filing.file_by)}.${b.filing.received_at ? "" : " The originals have not been received yet."}`;
+      await tell(c, b.booker_id, { title: "Filing deadline is close", body: last, b });
+      if (b.proxy_id) await tell(c, b.proxy_id, { title: "Filing deadline is close", body: last, b });
+      await tellLC(c, { title: "Filing deadline is close", body: last, b, what: "Filing deadline is close" });
+    }));
+    // Three days before the next date in a shared report, unless that date is already booked. Daytime only.
+    const hour = Number(new Date().toLocaleString("en-GB", { timeZone: IST, hour: "2-digit", hour12: false }));
+    if (hour >= 8 && hour < 21) {
+      await each(`SELECT b.id FROM ph_bookings b WHERE b.report_shared_at IS NOT NULL AND b.status IN ('delivered', 'closed') AND b.nudged NOT LIKE '%N%'
+        AND NULLIF(b.report->>'next_date', '')::date BETWEEN '${today}'::date + 1 AND '${today}'::date + 3
+        AND NOT EXISTS (SELECT 1 FROM ph_bookings x WHERE x.booker_id = b.booker_id AND x.id > b.id AND x.status NOT IN ('draft', 'cancelled')
+          AND lower(x.case_title) = lower(b.case_title) AND (x.hearing_at AT TIME ZONE '${IST}')::date = (b.report->>'next_date')::date)`, (c, b) => once(c, b, "N", () => tell(c, b.booker_id, {
+        title: `Next date: ${niceDate(b.report.next_date)}`, body: `${b.case_title}, ${b.court}. If you cannot attend, tap to book ${b.proxy_id ? "the same proxy" : "a proxy"}. The details are filled in.`, b, link: `/advocate/proxy?again=${b.id}` })));
+    }
     if (paymentsLive) {
       // Catches payments where the browser closed early and no webhook arrived.
       const open = await db.query(`SELECT * FROM ph_orders WHERE NOT paid AND created_at > now() - interval '1 day' AND created_at < now() - interval '2 minutes'
@@ -1273,4 +1346,4 @@ function createProxyDesk(deps) {
   return { ensureSchema, handle, sweep, deliver, start, onWebhook, accountVerified, deskEmails };
 }
 
-module.exports = { createProxyDesk, redact, hasContact, tierFor, priceOf, cancelQuote, WORK, OUTCOMES, TIERS };
+module.exports = { createProxyDesk, redact, hasContact, tierFor, priceOf, cancelQuote, fileBy, WORK, OUTCOMES, TIERS };

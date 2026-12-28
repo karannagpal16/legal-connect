@@ -59,7 +59,7 @@ const STEP: Partial<Record<Status, number>> = { draft: 0, queued: 1, offered: 2,
 function Steps({ b }: { b: Booking }) {
   const now = STEP[b.status];
   if (now === undefined) return null;
-  return <ol className="ph-steps">{["Payment", "LC assigns", "Proxy confirms", "In court", "LC checks report", "You confirm"].map((text, i) => <li key={text} className={i < now ? "done" : i === now ? "now" : ""} aria-current={i === now ? "step" : undefined}>{text}</li>)}</ol>;
+  return <ol className="ph-steps">{["Payment", "LC assigns", "Proxy confirms", b.filing ? "At the counter" : "In court", "LC checks report", "You confirm"].map((text, i) => <li key={text} className={i < now ? "done" : i === now ? "now" : ""} aria-current={i === now ? "step" : undefined}>{text}</li>)}</ol>;
 }
 function Head({ b, back, to }: { b: Booking; back: string; to: string }) {
   return (
@@ -74,15 +74,32 @@ function Details({ b, act, ask, rows = [] }: Ctx & { rows?: Array<[string, React
   const review = b.side === "admin" && ["offered", ...LIVE].includes(b.status);
   return (
     <Panel title="Details">
-      <Facts rows={[["Booking", b.code], ["Courtroom", b.courtroom || "Not added"], ["Item number", b.item_no || "Not added"], ["Case number", b.case_no], ["Appearing for", b.appearing_for], ["Instructions", b.instructions], ...rows]} />
+      <Facts rows={[["Booking", b.code], ...(b.filing ? [["E-filing number", b.filing.efiling_no], ["Accepted online", longDate(b.filing.accepted_on)], ["File by", <strong key="f">{longDate(b.filing.file_by)}</strong>]] as Array<[string, ReactNode]> : [["Courtroom", b.courtroom || "Not added"], ["Item number", b.item_no || "Not added"]] as Array<[string, ReactNode]>), ["Case number", b.case_no], ["Appearing for", b.appearing_for], ["Instructions", b.instructions], ...rows]} />
       {b.files.length ? <><h3>Papers</h3><FileList files={b.files} admin={b.side === "admin"} review={review} act={act} ask={ask} /></> : null}
       {b.files.length && b.side === "admin" && b.status === "queued" ? <p className="ph-muted">Check these for contact details. Assigning a proxy shares them once the proxy accepts.</p> : null}
     </Panel>
   );
 }
 const Report = ({ b }: { b: Booking }) => (b.report?.outcome ? (
-  <Panel title="Hearing report"><Facts rows={[["Outcome", b.report.outcome], ["Next date", <strong key="d">{longDate(b.report.next_date)}</strong>], ["Note", b.report.note]]} /></Panel>
+  <Panel title={b.filing ? "Filing report" : "Hearing report"}><Facts rows={[["Outcome", b.report.outcome], ["Diary number", b.report.diary_no], [b.filing ? "First date" : "Next date", <strong key="d">{longDate(b.report.next_date)}</strong>], ["Note", b.report.note]]} /></Panel>
 ) : null);
+
+/** The signed originals of a counter filing: sent by the booking advocate, checked by the proxy. */
+function Originals({ b, act }: Ctx) {
+  const [error, setError] = useState("");
+  if (!b.filing || ["draft", "queued", "offered", "cancelled"].includes(b.status)) return null;
+  const { tracking, sent_at, received_at } = b.filing;
+  const send = (body: unknown, done: string) => { setError(""); act.run(() => act.post(`/bookings/${b.id}/originals`, body), done).catch((problem: Error) => setError(problem.message)); };
+  const submit = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); const { tracking: how, checked } = formValues(event.currentTarget); send(b.side === "proxy" ? { checked: checked === "on" } : { tracking: how }, b.side === "proxy" ? "Marked as received. The booking advocate has been told." : "Saved. The proxy has been told."); };
+  const open = b.status === "confirmed" && !received_at;
+  return (
+    <Panel title="Signed originals" accent={open && b.side !== "admin"} hint={received_at ? `The proxy received them on ${when(received_at)}.` : sent_at ? "On the way to the proxy." : b.side === "booker" ? "Wait for LC to message you the address, then send them. Include the full signed set, identical to what you e-filed." : "The booking advocate has not sent them yet."}>
+      {tracking ? <p>Sent: <strong>{tracking}</strong></p> : null}
+      {open && b.side === "booker" ? <form className="ph-form" onSubmit={submit}><label>How you sent them<input name="tracking" defaultValue={tracking} placeholder="Courier name and tracking number" minLength={3} maxLength={120} required /></label><Err>{error}</Err><div><Btn type="submit" kind={sent_at ? "quiet" : "primary"} busy={act.busy}>{sent_at ? "Update" : "I have sent them"}</Btn></div></form> : null}
+      {open && b.side === "proxy" ? <form className="ph-form" onSubmit={submit}><label className="ph-check"><input type="checkbox" name="checked" required /><span>I have counted the pages and checked the signatures and court fee.</span></label><Err>{error}</Err><div><Btn type="submit" kind="primary" busy={act.busy}>Mark originals received</Btn></div></form> : null}
+    </Panel>
+  );
+}
 
 /** The order on every side: the proxy adds it, LC checks it, the booking advocate downloads it. */
 function Order({ b, act, ask }: Ctx) {
@@ -91,8 +108,8 @@ function Order({ b, act, ask }: Ctx) {
   const canAdd = b.side !== "booker" && (WITH_ORDER.includes(b.status) || (admin && b.status === "in_court"));
   if (!b.orders.length && !canAdd && !(b.side === "booker" && WITH_ORDER.includes(b.status))) return null;
   const none = b.side === "booker"
-    ? b.report ? (b.order_due ? "The order is not ready yet. You will get an alert when it is added." : "No order was attached.") : "You can download the order here after LC checks it."
-    : b.order_due ? "Still to come. Add it as soon as it is available." : "No order has been added.";
+    ? b.filing ? "The stamped receipt appears here after LC checks it." : b.report ? (b.order_due ? "The order is not ready yet. You will get an alert when it is added." : "No order was attached.") : "You can download the order here after LC checks it."
+    : b.order_due ? "Still to come. Add it as soon as it is available." : b.filing ? "No receipt has been added." : "No order has been added.";
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -100,13 +117,13 @@ function Order({ b, act, ask }: Ctx) {
     await act.run(() => uploadAll(act, b.id, pickedFiles(form, "files")), admin ? "Order added." : "Order sent to LC.").then(() => form.reset(), (problem: Error) => setError(problem.message));
   };
   return (
-    <Panel title="Order" accent={b.order_due && !admin}>
+    <Panel title={b.filing ? "Stamped receipt" : "Order"} accent={b.order_due && !admin}>
       {b.orders.length ? <FileList files={b.orders} admin={admin} review={admin && WITH_ORDER.includes(b.status) && b.status !== "reported"} act={act} ask={ask} /> : <p>{none}</p>}
       {canAdd ? (
         <form className="ph-form" onSubmit={submit}>
-          <label>{admin ? "Add the order for the proxy" : b.orders.length ? "Add another page or file" : "Add the order"} <i>Photo or PDF, up to 8 MB each</i><input type="file" name="files" multiple accept={PICK} required /></label>
+          <label>{b.filing ? "Add a file" : admin ? "Add the order for the proxy" : b.orders.length ? "Add another page or file" : "Add the order"} <i>Photo or PDF, up to 8 MB each</i><input type="file" name="files" multiple accept={PICK} required /></label>
           <Err>{error}</Err>
-          <div><Btn type="submit" kind={b.order_due ? "primary" : "quiet"} busy={act.busy}>{admin ? "Add order" : "Send order to LC"}</Btn></div>
+          <div><Btn type="submit" kind={b.order_due ? "primary" : "quiet"} busy={act.busy}>{b.filing ? (admin ? "Add file" : "Send to LC") : admin ? "Add order" : "Send order to LC"}</Btn></div>
         </form>
       ) : null}
     </Panel>
@@ -116,6 +133,10 @@ function Order({ b, act, ask }: Ctx) {
 const QUICK = {
   booker: ["Please seek a date after 4 weeks.", "Please send a photo of the order.", "Has the matter been called?"],
   proxy: ["Which ground should I state?", "Which dates should I avoid?", "Is a vakalatnama on record?", "The matter has not been called yet."],
+};
+const QUICK_FILING = {
+  booker: ["Where should I send the originals?", "How many sets are needed?", "Please send a photo of the stamped receipt."],
+  proxy: ["Please send the originals to this address: ", "Is the court fee attached?", "Is the vakalatnama signed and stamped?", "A page or signature is missing."],
 };
 const SENT: Record<string, [string, "ok" | "warn" | "bad" | "info"]> = { pending: ["LC is reviewing this", "warn"], shared: ["Forwarded by LC", "ok"], answered: ["LC replied directly", "info"], held: ["Not forwarded", "bad"] };
 function Chat({ b, act }: Ctx) {
@@ -140,7 +161,7 @@ function Chat({ b, act }: Ctx) {
       ))}</div> : null}
       {OVER.includes(b.status) ? null : (
         <form className="ph-form" onSubmit={submit}>
-          <div className="ph-row">{QUICK[side].map((line) => <button key={line} type="button" className="ph-quick" onClick={() => setText((now) => (now.includes(line) ? now : `${now.trim()} ${line}`.trim()))}>{line}</button>)}</div>
+          <div className="ph-row">{(b.filing ? QUICK_FILING : QUICK)[side].map((line) => <button key={line} type="button" className="ph-quick" onClick={() => setText((now) => (now.includes(line) ? now : `${now.trim()} ${line}`.trim()))}>{line}</button>)}</div>
           <label>Your message<textarea rows={3} value={text} onChange={(event) => setText(event.target.value)} minLength={2} maxLength={2000} required /></label>
           <Err>{error}</Err>
           <div><Btn type="submit" kind="primary" busy={act.busy}>Send to LC</Btn></div>
@@ -200,10 +221,10 @@ function BookerView(ctx: Ctx) {
     draft: ["Complete payment", `Pay ${rs(b.total)} to send this booking to LC.`],
     queued: ["LC is assigning a proxy", "You will get an alert as soon as one is assigned."],
     offered: ["Proxy assigned, awaiting confirmation", "LC has assigned an advocate and is waiting for them to confirm."],
-    confirmed: ["Your proxy is confirmed", "You will get an alert when they reach court."],
+    confirmed: ["Your proxy is confirmed", b.filing && !b.filing.received_at ? "Next, get the signed originals to them." : "You will get an alert when they reach court."],
     reached: ["Your proxy is at court", b.court],
-    in_court: ["Your proxy is in the courtroom", "The report comes to you after LC checks it."],
-    reported: ["The hearing report is in", "LC is checking it before sharing it with you."],
+    in_court: [b.filing ? "Your proxy is at the filing counter" : "Your proxy is in the courtroom", "The report comes to you after LC checks it."],
+    reported: [b.filing ? "The filing report is in" : "The hearing report is in", "LC is checking it before sharing it with you."],
     delivered: ["Your report is ready", `Confirm the work is done, or raise an issue. It confirms by itself after ${config.confirm_hours} hours.`],
     closed: ["Completed", b.resolution || "The work is confirmed as done."],
     cancelled: ["Booking cancelled", b.cancel_reason],
@@ -228,6 +249,7 @@ function BookerView(ctx: Ctx) {
             </div>
             {b.status === "draft" ? <small>By paying you accept the <Link href="/refund">refund policy</Link>.</small> : null}
           </Panel>
+          <Originals {...ctx} />
           <Report b={b} />
           <Order {...ctx} />
           {b.status === "draft" ? null : <Chat {...ctx} />}
@@ -254,8 +276,9 @@ function Accept({ b, act, ask }: Ctx) {
   const [error, setError] = useState("");
   const accept = () => { setError(""); act.run(() => act.post(`/bookings/${b.id}/accept`, { no_conflict: clear }), "Accepted. The booking advocate has been told.").catch((problem: Error) => setError(problem.message)); };
   return (
-    <Panel title="Can you appear?" accent>
+    <Panel title={b.filing ? "Can you file this?" : "Can you appear?"} accent>
       <p>Reply by <strong>{b.offer_expires ? when(b.offer_expires) : ""}</strong>. Your fee is <strong>{rs(b.proxy_fee)}</strong>.</p>
+      {b.filing ? <p>You receive the signed originals, check them, file them at the {b.court} counter by <strong>{longDate(b.filing.file_by)}</strong>, and upload the stamped receipt.</p> : null}
       <p>Booked by {b.booker?.name}{b.booker?.enrol ? `, ${b.booker.enrol}` : ""}.</p>
       <label className="ph-check"><input type="checkbox" checked={clear} onChange={(event) => setClear(event.target.checked)} /><span>I have checked the parties and have no conflict of interest in this matter.</span></label>
       <Err>{error}</Err>
@@ -269,10 +292,11 @@ function Accept({ b, act, ask }: Ctx) {
 }
 function ReportForm(ctx: Ctx) {
   const { b, act, ask, config } = ctx;
-  const [outcome, setOutcome] = useState(b.report?.outcome || config.outcomes[0]);
+  const [outcome, setOutcome] = useState(b.report?.outcome || (b.filing ? config.filing_outcomes : config.outcomes)[0]);
   const [picked, setPicked] = useState(0);
   const [error, setError] = useState("");
   const form = useRef<HTMLFormElement>(null);
+  const filed = Boolean(b.filing) && outcome.startsWith("Filed");
   const attached = b.orders.some((file) => file.status !== "returned");
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -282,7 +306,8 @@ function ReportForm(ctx: Ctx) {
       await act.run(async () => {
         const values = formValues(target);
         const files = pickedFiles(target, "files");
-        if (!attached && !files.length && !values.order) throw new Error("Attach the order, or choose why there is none.");
+        if (filed && !attached && !files.length) throw new Error("Attach a photo of the stamped receipt.");
+        if (!b.filing && !attached && !files.length && !values.order) throw new Error("Attach the order, or choose why there is none.");
         for (const file of files) await act.post(`/bookings/${b.id}/files`, { file: await packFile(file) });
         // If sending fails after this point, the order is already saved and must not be sent twice.
         if (files.length) { (target.elements.namedItem("files") as HTMLInputElement).value = ""; setPicked(0); }
@@ -291,15 +316,16 @@ function ReportForm(ctx: Ctx) {
     } catch (problem) { setError((problem as Error).message); }
   };
   return (
-    <Panel title={b.report?.returned ? "Correct your report" : "Report the hearing"} accent>
+    <Panel title={b.report?.returned ? "Correct your report" : b.filing ? "Report the filing" : "Report the hearing"} accent>
       {b.report?.returned ? <Note tone="warn">LC asks: {b.report.returned}</Note> : null}
       <form className="ph-form" ref={form} onSubmit={submit}>
-        <fieldset><legend>Outcome</legend><div className="ph-chips">{config.outcomes.map((item) => <label key={item} className={`ph-chip ${item === outcome ? "on" : ""}`}><input type="radio" name="outcome" checked={item === outcome} onChange={() => setOutcome(item)} />{item}</label>)}</div></fieldset>
-        <label>Next date of hearing {outcome === "Adjourned" ? null : <i>Leave empty if none was given</i>}<input type="date" name="next_date" defaultValue={b.report?.next_date || ""} required={outcome === "Adjourned"} /></label>
-        <label>What happened<textarea name="note" rows={4} defaultValue={b.report?.note} placeholder="Who appeared, what the court said, and what is needed next." minLength={10} maxLength={4000} required /></label>
-        {b.orders.length ? <div className="ph-stack"><strong className="ph-label">Order files added</strong><FileList files={b.orders} act={act} ask={ask} /></div> : null}
-        <label>Order <i>Photos or PDF, up to 8 MB each</i><input type="file" name="files" multiple accept={PICK} onChange={(event) => setPicked(event.target.files?.length || 0)} /></label>
-        {attached || picked ? null : <label>If you have no order to attach<select name="order" defaultValue=""><option value="">Choose a reason</option><option value="later">Not ready yet, I will add it later</option><option value="none">No order was passed</option></select></label>}
+        <fieldset><legend>Outcome</legend><div className="ph-chips">{(b.filing ? config.filing_outcomes : config.outcomes).map((item) => <label key={item} className={`ph-chip ${item === outcome ? "on" : ""}`}><input type="radio" name="outcome" checked={item === outcome} onChange={() => setOutcome(item)} />{item}</label>)}</div></fieldset>
+        {b.filing ? <label>Diary or filing number {filed ? null : <i>Optional</i>}<input name="diary_no" defaultValue={b.report?.diary_no} maxLength={60} required={filed} /></label> : null}
+        <label>{b.filing ? "First date of hearing" : "Next date of hearing"} {outcome === "Adjourned" ? null : <i>Leave empty if none was given</i>}<input type="date" name="next_date" defaultValue={b.report?.next_date || ""} required={outcome === "Adjourned"} /></label>
+        <label>What happened<textarea name="note" rows={4} defaultValue={b.report?.note} placeholder={b.filing ? "What the counter said, any objections, and what is needed next." : "Who appeared, what the court said, and what is needed next."} minLength={10} maxLength={4000} required /></label>
+        {b.orders.length ? <div className="ph-stack"><strong className="ph-label">{b.filing ? "Files added" : "Order files added"}</strong><FileList files={b.orders} act={act} ask={ask} /></div> : null}
+        <label>{b.filing ? "Stamped receipt" : "Order"} <i>Photos or PDF, up to 8 MB each</i><input type="file" name="files" multiple accept={PICK} onChange={(event) => setPicked(event.target.files?.length || 0)} /></label>
+        {attached || picked || b.filing ? null : <label>If you have no order to attach<select name="order" defaultValue=""><option value="">Choose a reason</option><option value="later">Not ready yet, I will add it later</option><option value="none">No order was passed</option></select></label>}
         <Err>{error}</Err>
         <div><Btn type="submit" kind="primary" busy={act.busy}>Send report to LC</Btn></div>
       </form>
@@ -313,8 +339,8 @@ function ProxyNow(ctx: Ctx) {
   const upi = b.upi ? <p>LC will pay {b.upi} and send you the reference.</p> : <p>Add your UPI ID in <Link href="/advocate/proxy/account">Account</Link> so LC can pay you.</p>;
   switch (b.status) {
     case "offered": return <Accept {...ctx} />;
-    case "confirmed": return <Panel title="You are appearing" hint={near ? "Tap when you arrive. The booking advocate is told at once." : "This button opens 12 hours before the hearing."} accent>{step("reached", "I have reached court", !near)}</Panel>;
-    case "reached": return <Panel title="At court" hint="Tap when you are inside." accent>{step("in_court", "I am in the courtroom")}</Panel>;
+    case "confirmed": return b.filing && !b.filing.received_at ? <Panel title="You are filing this" hint="Send LC a delivery address using the message box below. When the originals arrive, mark them received. Then you can check in at court." accent /> : <Panel title={b.filing ? "Ready to file" : "You are appearing"} hint={near ? "Tap when you arrive. The booking advocate is told at once." : "This button opens 12 hours before the hearing."} accent>{step("reached", "I have reached court", !near)}</Panel>;
+    case "reached": return <Panel title="At court" hint="Tap when you are inside." accent>{step("in_court", b.filing ? "I am at the filing counter" : "I am in the courtroom")}</Panel>;
     case "in_court": return <ReportForm {...ctx} />;
     case "reported": return <Panel title="Report sent" hint="LC is checking it." accent />;
     case "delivered": return <Panel title="Report shared" hint={`Your fee is due when the booking advocate confirms, or by itself after ${config.confirm_hours} hours.`} accent />;
@@ -344,12 +370,13 @@ function ProxyView(ctx: Ctx) {
       <div className="ph-cols">
         <div>
           <ProxyNow {...ctx} />
+          <Originals {...ctx} />
           {b.status === "in_court" ? null : <>{b.order_due ? <Order {...ctx} /> : null}<Report b={b} />{b.order_due ? null : <Order {...ctx} />}</>}
           {b.status === "offered" ? null : <Chat {...ctx} />}
         </div>
         <aside>
           <Details {...ctx} rows={[["Booked by", [b.booker?.name, b.booker?.enrol].filter(Boolean).join(", ")], ["Your fee", rs(b.proxy_fee)]]} />
-          {["confirmed", "reached"].includes(b.status) ? <Btn kind="danger" onClick={() => ask({ title: "Withdraw from this appearance?", text: "LC and the booking advocate are told at once. If the hearing is close, phone LC too.", field: "Reason", button: "Withdraw", min: 5, danger: true, done: "Withdrawn. LC has been told.", send: (reason) => act.post(`/bookings/${b.id}/withdraw`, { reason }), after: () => go("/advocate/proxy/work") })}>I can no longer appear</Btn> : null}
+          {["confirmed", "reached"].includes(b.status) ? <Btn kind="danger" onClick={() => ask({ title: "Withdraw from this work?", text: "LC and the booking advocate are told at once. If the hearing is close, phone LC too.", field: "Reason", button: "Withdraw", min: 5, danger: true, done: "Withdrawn. LC has been told.", send: (reason) => act.post(`/bookings/${b.id}/withdraw`, { reason }), after: () => go("/advocate/proxy/work") })}>{b.filing ? "I can no longer do this" : "I can no longer appear"}</Btn> : null}
         </aside>
       </div>
     </div>
@@ -389,8 +416,8 @@ function ReviewReport({ b, act, ask }: Ctx) {
   };
   return (
     <Panel title="Check the report" accent>
-      <Facts rows={[["Outcome", b.report?.outcome], ["Next date", longDate(b.report?.next_date)], ["Proxy wrote", b.report?.note]]} />
-      {b.orders.length ? <><h3>Order</h3><FileList files={b.orders} admin review act={act} ask={ask} /><p className="ph-muted">Open each file and check for contact details. Files still to check are shared with the report.</p></> : <p className="ph-muted">{b.order_due ? "The proxy will add the order later." : "The proxy says no order was passed."}</p>}
+      <Facts rows={[["Outcome", b.report?.outcome], ["Diary number", b.report?.diary_no], [b.filing ? "First date" : "Next date", longDate(b.report?.next_date)], ["Proxy wrote", b.report?.note]]} />
+      {b.orders.length ? <><h3>{b.filing ? "Stamped receipt" : "Order"}</h3><FileList files={b.orders} admin review act={act} ask={ask} /><p className="ph-muted">Open each file and check for contact details. Files still to check are shared with the report.</p></> : <p className="ph-muted">{b.order_due ? "The proxy will add the order later." : "The proxy says no order was passed."}</p>}
       <form className="ph-form" onSubmit={submit}>
         <label>Note the booking advocate will see<textarea name="note" rows={4} defaultValue={b.report?.note} minLength={10} maxLength={4000} required /></label>
         <Err>{error}</Err>
@@ -437,7 +464,7 @@ function AdminNow(ctx: Ctx) {
       </Panel>
     );
     case "offered": return <Panel title={`Waiting for ${b.proxy?.name}`} hint={`They have until ${b.offer_expires ? when(b.offer_expires) : ""} to reply. After that, the booking returns to your queue.`} accent><div>{release("Choose someone else")}</div></Panel>;
-    case "confirmed": return <Panel title="Confirmed" hint={`${b.proxy?.name} will appear. If they phone in, you can update the status for them.`} accent><div className="ph-row">{move("reached", "Mark reached court")}{release("Replace proxy")}</div></Panel>;
+    case "confirmed": return <Panel title="Confirmed" hint={b.filing && !b.filing.received_at ? `Ask ${b.proxy?.name} for a delivery address, then message it to the booking advocate.` : `${b.proxy?.name} will ${b.filing ? "file the originals" : "appear"}. If they phone in, you can update the status for them.`} accent><div className="ph-row">{move("reached", "Mark reached court")}{release("Replace proxy")}</div></Panel>;
     case "reached": return <Panel title="Proxy at court" accent><div className="ph-row">{move("in_court", "Mark in courtroom")}{release("Replace proxy")}</div></Panel>;
     case "in_court": return <Panel title="Proxy in courtroom" hint={b.report?.returned ? "You returned the report for correction." : "The report will arrive here after the hearing."} accent />;
     case "reported": return <ReviewReport key={b.updated_at} {...ctx} />;

@@ -23,13 +23,14 @@ export interface Booking {
   created_at: string; updated_at: string; platform_fee: number; gst: number; total: number; payment: string; payment_id: string | null; refunded: number; refund_status: "none" | "due" | "sent"; refund_ref: string | null; refund_note?: string | null;
   issue: string | null; resolution: string | null; cancel_reason: string | null; proxy: Person | null; booker: Person | null; cancel: { allowed: boolean; refund: number; text: string };
   offer_expires: string | null; payout: "none" | "due" | "paid" | "received" | "problem"; payout_ref: string | null; payout_note: string | null; upi: string | null; pending_msgs: number; demo_payment: boolean;
-  report?: { outcome?: string; next_date?: string | null; note?: string; returned?: string | null };
+  report?: { outcome?: string; diary_no?: string; next_date?: string | null; note?: string; returned?: string | null };
+  filing: { efiling_no: string; accepted_on: string; file_by: string; tracking?: string; sent_at?: string; received_at?: string } | null;
   files: DeskFile[]; orders: DeskFile[]; messages: DeskMessage[]; candidates?: Candidate[];
   events: Array<{ id: number; actor: string; what: string; created_at: string }>;
   alerts: Array<{ id: number; channel: string; template: string; status: string; error: string | null; created_at: string }>;
 }
 export interface DeskConfig {
-  courts: Array<{ id: number; name: string }>; work: Record<string, string>; outcomes: string[];
+  courts: Array<{ id: number; name: string }>; work: Record<string, string>; outcomes: string[]; filing_outcomes: string[]; filing_days: number;
   prices: Record<Tier, { label: string; proxy_fee: number; platform_fee: number; gst: number; total: number }>;
   confirm_hours: number; lead_minutes: number; test_payments: boolean; early_checkin: boolean;
 }
@@ -112,6 +113,12 @@ const IST = { timeZone: "Asia/Kolkata" } as const;
 export const rs = (value: number) => `₹${Number(value || 0).toLocaleString("en-IN")}`;
 export const when = (value: string) => new Date(value).toLocaleString("en-IN", { ...IST, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 export const longDate = (value?: string | null) => (value ? new Date(`${value}T12:00:00+05:30`).toLocaleDateString("en-IN", { ...IST, day: "numeric", month: "long", year: "numeric" }) : "Not given");
+/** The last day to file, counting Monday to Friday. Same rule as the server. */
+export function fileBy(acceptedOn: string, days: number) {
+  const day = new Date(`${acceptedOn}T12:00:00Z`);
+  for (let left = days; left > 0;) { day.setUTCDate(day.getUTCDate() + 1); if (day.getUTCDay() % 6) left -= 1; }
+  return day.toISOString().slice(0, 10);
+}
 export const dayOf = (value: number) => new Date(value).toLocaleDateString("en-CA", IST);
 export const shortCourt = (name: string) => name.replace(/ (District )?Courts$/, "").replace(" of India", "");
 export function nextWorkingDay() {
@@ -207,7 +214,7 @@ const SIDE_WORDS: Partial<Record<Side, Partial<Record<Status, string>>>> = {
   admin: { queued: "Needs a proxy", offered: "Awaiting reply", reported: "Check report", delivered: "Awaiting confirmation", issue: "Resolve issue" },
   proxy: { offered: "Reply needed", confirmed: "Accepted", delivered: "Report shared" },
 };
-export const StatusPill = ({ b }: { b: Booking }) => <Pill tone={STATUS[b.status][1]}>{SIDE_WORDS[b.side]?.[b.status] || STATUS[b.status][0]}</Pill>;
+export const StatusPill = ({ b }: { b: Booking }) => <Pill tone={STATUS[b.status][1]}>{b.filing && b.status === "in_court" ? "At the counter" : SIDE_WORDS[b.side]?.[b.status] || STATUS[b.status][0]}</Pill>;
 export const bookingPath = (b: { side?: Side; id: number }, admin = b.side === "admin") => `/${admin ? "admin" : "advocate"}/proxy/b/${b.id}`;
 
 export function BookingList({ items, empty }: { items: Booking[]; empty: ReactNode }) {

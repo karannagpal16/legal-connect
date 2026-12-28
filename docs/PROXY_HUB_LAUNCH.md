@@ -23,6 +23,16 @@ Do these in the Render dashboard (your service → Environment). Type the keys t
 - **LC Admin sign-in:** open `https://legal-connect.in/login?owner=1` and check that your admin account opens Dispatch.
 - **Legal pages:** Privacy, Terms and Refunds still say "Draft — pending Indian counsel sign-off". Read the Proxy Hub sections and approve or correct them.
 
+## Counter filing
+
+An advocate e-files from their own login, then books **Counter filing of originals** at the other court. The proxy files the signed originals at the counter and sends back the stamped receipt and diary number.
+
+1. When the proxy accepts, ask them for a delivery address and message it to the booking advocate.
+2. The booking advocate enters the courier and tracking number. The proxy marks the originals received.
+3. Everyone is alerted two days before the last day to file.
+
+The last day is 7 working days (Monday to Friday) after the court accepts the e-filing. That number comes from the Delhi district courts' 2019 e-filing practice directions. **Check it against the current rules before relying on it.** Change it in LC Admin → Settings. Court holidays are not counted. Do not accept matters where limitation is about to expire.
+
 ## LawBot and the rest
 
 LawBot and the AI assistant are off while `LAUNCH_MODE` is `proxy_hub`. Their pages say "coming soon". They come back with `full`.

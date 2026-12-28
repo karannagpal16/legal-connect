@@ -1,7 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import {
-  BookingList, Btn, CourtChips, Err, Loaded, Note, PICK, Panel, dayOf, formValues, nextWorkingDay, packFile, pickedFiles, rs, uploadAll, useAct, useDesk, useDeskConfig, useMe,
+  BookingList, Btn, CourtChips, Err, Loaded, Note, PICK, Panel, dayOf, formValues, fileBy, longDate, nextWorkingDay, packFile, pickedFiles, rs, uploadAll, useAct, useDesk, useDeskConfig, useMe,
   type Booking, type DeskConfig, type Me, type MeResponse, type Status, type Tier,
 } from "./shared";
 
@@ -75,8 +75,12 @@ function BookForm({ me, config, last }: { me: Me; config: DeskConfig; last?: Boo
   const [, go] = useLocation();
   const again = new URLSearchParams(window.location.search).has("again") ? last : undefined;
   const [court, setCourt] = useState<number[]>(last && config.courts.some((c) => c.id === last.court_id) ? [last.court_id] : []);
-  const [work, setWork] = useState(last?.work || "adjournment");
-  const [date, setDate] = useState(nextWorkingDay());
+  const [work, setWork] = useState(last?.work === "counter_filing" ? "appearance" : last?.work || "adjournment");
+  const nextDate = again?.report?.next_date;
+  const [date, setDate] = useState(nextDate && nextDate >= dayOf(Date.now()) ? nextDate : nextWorkingDay());
+  const [accepted, setAccepted] = useState("");
+  const filing = work === "counter_filing";
+  const lastDay = filing && accepted ? fileBy(accepted, config.filing_days) : "";
   const [time, setTime] = useState("10:00");
   const [notes, setNotes] = useState("");
   const [error, setError] = useState("");
@@ -93,7 +97,8 @@ function BookForm({ me, config, last }: { me: Me; config: DeskConfig; last?: Boo
       const made = await act.run(async () => {
         const packed = [];
         for (const file of files) packed.push(await packFile(file)); // checks every file before anything is created
-        const booking = await act.post<Booking>("/bookings", { ...formValues(form), court_id: court[0], work, date, time, instructions: notes });
+        const values = formValues(form);
+        const booking = await act.post<Booking>("/bookings", { ...values, limitation_ok: values.limitation_ok === "on", prefer_from: values.prefer === "on" ? again?.id : undefined, court_id: court[0], work, date, time, instructions: notes });
         await uploadAll(act, booking.id, files).catch((e: Error) => { problem = e.message; });
         return booking;
       });
@@ -104,12 +109,24 @@ function BookForm({ me, config, last }: { me: Me; config: DeskConfig; last?: Boo
   return (
     <form className="ph-panel ph-form" onSubmit={submit}>
       <fieldset><legend>Court</legend><CourtChips courts={config.courts} selected={court} onChange={setCourt} single /></fieldset>
+      <fieldset><legend>Work</legend><div className="ph-chips">{Object.entries(config.work).map(([key, text]) => <label key={key} className={`ph-chip ${key === work ? "on" : ""}`}><input type="radio" name="work" checked={key === work} onChange={() => setWork(key)} />{text}</label>)}</div></fieldset>
+      {filing ? (
+        <>
+          <Note>You e-file from your own login. The proxy then files your signed originals at this court's counter and sends you the stamped receipt. Never share your e-filing password, OTP or digital signature.</Note>
+          <div className="ph-two">
+            <label>E-filing number<input name="efiling_no" minLength={3} maxLength={60} required /></label>
+            <label>Accepted online on<input type="date" name="accepted_on" value={accepted} max={dayOf(Date.now())} onChange={(e) => setAccepted(e.target.value)} required /></label>
+          </div>
+          {lastDay ? <Note tone={date > lastDay ? "bad" : "info"}>{date > lastDay ? "The date below is after the last day to file. " : ""}File by <strong>{longDate(lastDay)}</strong>. This counts {config.filing_days} working days and does not include court holidays, so check them.</Note> : null}
+          <label className="ph-check"><input type="checkbox" name="limitation_ok" required /><span>Limitation is not about to expire in this matter. I understand that courier or counter delays can happen.</span></label>
+        </>
+      ) : null}
       <div className="ph-two">
-        <label>Hearing date<input type="date" value={date} min={dayOf(Date.now())} onChange={(e) => setDate(e.target.value)} required /></label>
+        <label>{filing ? "File on" : "Hearing date"}<input type="date" value={date} min={dayOf(Date.now())} onChange={(e) => setDate(e.target.value)} required /></label>
         <label>Time<input type="time" value={time} onChange={(e) => setTime(e.target.value)} required /></label>
       </div>
-      <fieldset><legend>Work</legend><div className="ph-chips">{Object.entries(config.work).map(([key, text]) => <label key={key} className={`ph-chip ${key === work ? "on" : ""}`}><input type="radio" name="work" checked={key === work} onChange={() => setWork(key)} />{text}</label>)}</div></fieldset>
       <label>Case title<input name="case_title" defaultValue={again?.case_title} placeholder="Sharma v. Verma" minLength={3} maxLength={200} required /></label>
+      {again?.proxy ? <label className="ph-check"><input type="checkbox" name="prefer" defaultChecked /><span>Ask LC for {again.proxy.name} again</span></label> : null}
       <label>Instructions {work === "other" ? null : <i>Optional</i>}<textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="State the true ground and anything the proxy must say or avoid." required={work === "other"} minLength={work === "other" ? 10 : undefined} maxLength={4000} /></label>
       {work === "adjournment" ? <div className="ph-row">{GROUNDS.map((line) => <button key={line} type="button" className="ph-quick" onClick={() => setNotes((now) => (now.includes(line) ? now : `${now.trim()} ${line}`.trim()))}>{line}</button>)}</div> : null}
       <details><summary>Courtroom, item number and papers (can be added later)</summary><div className="ph-form">
@@ -159,10 +176,18 @@ export function MyBookings() {
   return (
     <Gate>{() => <Loaded query={bookings}>{(all) => {
       const past = all.filter((b) => OVER.includes(b.status));
+      const today = dayOf(Date.now());
+      const booked = (b: Booking) => all.some((x) => x.id > b.id && !["draft", "cancelled"].includes(x.status) && x.case_title.toLowerCase() === b.case_title.toLowerCase() && dayOf(Date.parse(x.hearing_at)) === b.report?.next_date);
+      const upcoming = all.filter((b) => (b.report?.next_date || "") >= today && !booked(b)).sort((a, z) => (a.report?.next_date || "").localeCompare(z.report?.next_date || ""));
       return (
         <div className="ph-stack ph-narrow">
           <div className="ph-row ph-between"><h1>My bookings</h1><Link className="lc-button lc-button-primary" href="/advocate/proxy">Book a proxy</Link></div>
           <BookingList items={all.filter((b) => !OVER.includes(b.status))} empty="No active bookings. Book a proxy when you cannot attend a hearing." />
+          {upcoming.length ? (
+            <Panel title="Your next dates" hint="Taken from your hearing reports. You get a reminder three days before each one.">
+              <div className="ph-stack">{upcoming.map((b) => <div key={b.id} className="ph-row ph-between"><span><strong>{longDate(b.report?.next_date)}</strong><br />{b.case_title}, {b.court}</span><Link className="lc-button lc-button-quiet ph-sm" href={`/advocate/proxy?again=${b.id}`}>Book a proxy</Link></div>)}</div>
+            </Panel>
+          ) : null}
           {past.length ? <><h2>Past bookings</h2><BookingList items={past} empty="" /></> : null}
         </div>
       );

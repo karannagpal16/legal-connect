@@ -137,7 +137,7 @@ export function AdminMoney() {
 
 interface Channel { connected: boolean; provider: string | null; missing: string[] }
 interface SettingsData {
-  prices: Record<Tier, number>; tiers: Record<Tier, string>; platform_total: number; offer_minutes: number; courts: Array<{ id: number; name: string; active: boolean }>; channels: Record<string, Channel>; desk_emails: string[]; desk_phones: number; admin_phones: number;
+  prices: Record<Tier, number>; tiers: Record<Tier, string>; platform_total: number; offer_minutes: number; filing_days: number; courts: Array<{ id: number; name: string; active: boolean }>; channels: Record<string, Channel>; desk_emails: string[]; desk_phones: number; admin_phones: number;
   payments: { live: boolean; webhook: boolean; test_key: boolean }; email: boolean; templates: Array<{ key: string; text: string }>;
   log: Array<{ id: number; channel: string; template: string; status: string; error: string | null; created_at: string; code: string | null }>;
 }
@@ -149,9 +149,9 @@ export function AdminSettings() {
   const [error, setError] = useState("");
   const save = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const { offer_minutes, ...prices } = formValues(event.currentTarget);
+    const { offer_minutes, filing_days, ...prices } = formValues(event.currentTarget);
     setError("");
-    act.run(() => act.post("/admin/settings", { prices, offer_minutes }), "Settings saved.").catch((e: Error) => setError(e.message));
+    act.run(() => act.post("/admin/settings", { prices, offer_minutes, filing_days }), "Settings saved.").catch((e: Error) => setError(e.message));
   };
   const addCourt = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -177,9 +177,10 @@ export function AdminSettings() {
               <Panel title="Ready for launch?"><dl className="ph-facts">{checks.map(([name, ok, text]) => <div key={name}><dt>{name}</dt><dd><Pill tone={ok ? "ok" : "warn"}>{ok ? "Ready" : "To do"}</Pill> {text}</dd></div>)}</dl>
                 <div><Btn busy={act.busy} onClick={() => act.tap("/test-alert", {}, "Test email sent. Check your inbox and spam folder.")}>Send me a test alert</Btn></div></Panel>
               <form className="ph-panel ph-form" onSubmit={save}>
-                <div><h2>Prices and reply time</h2><p className="ph-muted">Each price is what the advocate pays in total. {rs(s.platform_total)} of it is the platform fee with GST, and the rest goes to the proxy. Changes apply to new bookings.</p></div>
+                <div><h2>Prices and time limits</h2><p className="ph-muted">Each price is what the advocate pays in total. {rs(s.platform_total)} of it is the platform fee with GST, and the rest goes to the proxy. Changes apply to new bookings.</p></div>
                 <div className="ph-two">{(Object.keys(s.tiers) as Tier[]).map((key) => <label key={key}>{s.tiers[key]} (₹)<input name={key} type="number" inputMode="numeric" defaultValue={s.prices[key]} required /></label>)}
-                  <label>Minutes a proxy has to reply<input name="offer_minutes" type="number" inputMode="numeric" min={5} max={240} defaultValue={s.offer_minutes} required /></label></div>
+                  <label>Minutes a proxy has to reply<input name="offer_minutes" type="number" inputMode="numeric" min={5} max={240} defaultValue={s.offer_minutes} required /></label>
+                  <label>Working days to file originals<input name="filing_days" type="number" inputMode="numeric" min={1} max={60} defaultValue={s.filing_days} required /></label></div>
                 <Err>{error}</Err><div><Btn type="submit" kind="primary" busy={act.busy}>Save</Btn></div>
               </form>
               <Panel title="Recent SMS and WhatsApp alerts" hint="“Accepted by provider” means it was handed over, not that the phone received it.">{s.log.length ? <ol className="ph-log">{s.log.map((a) => <AlertRow key={a.id} a={a} />)}</ol> : <Empty>No alerts yet.</Empty>}</Panel>

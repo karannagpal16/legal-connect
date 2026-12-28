@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const { createPglitePool } = require("./scripts/pglite-pool");
-const { createProxyDesk, redact, tierFor, cancelQuote } = require("./proxy-desk");
+const { createProxyDesk, redact, tierFor, cancelQuote, fileBy } = require("./proxy-desk");
 
 const HOUR = 3_600_000;
 const PDF = Buffer.from("%PDF-1.4 test order").toString("base64");
@@ -319,4 +319,93 @@ test("the price moves up if an unpaid booking is paid on the day, and test payme
   const res = { headersSent: false };
   await live.handle({ method: "POST", body: {}, user: A, headers: {} }, res, new URL(`http://x/api/proxy-desk/bookings/${b.id}/paid`));
   assert.equal(res.status, 503);
+});
+
+const day = (n) => new Date(Date.now() + 5.5 * HOUR + n * 24 * HOUR).toISOString().slice(0, 10);
+const FILING = { work: "counter_filing", efiling_no: "REF/9876543210", limitation_ok: true };
+const told = (user, title) => notes.filter((n) => JSON.stringify(n).includes(user.id) && JSON.stringify(n).includes(title)).length;
+
+test("the filing deadline counts working days", () => {
+  assert.equal(fileBy("2027-01-04", 7), "2027-01-13", "Monday, over one weekend");
+  assert.equal(fileBy("2027-01-08", 7), "2027-01-19", "Friday");
+  assert.equal(fileBy("2027-01-09", 7), "2027-01-19", "Saturday");
+  assert.equal(fileBy("2026-12-28", 7), "2027-01-06", "over the new year");
+});
+
+test("counter filing: originals, deadline alerts, stamped receipt and payout", async () => {
+  const body = { court_id: court("Saket"), case_title: "Rao v. Rao", ...at(48), ...FILING, accepted_on: day(0) };
+  assert.match(await no(400, A, "POST", "/bookings", { ...body, accepted_on: "" }), /accepted your e-filing/);
+  await no(400, A, "POST", "/bookings", { ...body, accepted_on: "2026-02-31" });
+  assert.match(await no(400, A, "POST", "/bookings", { ...body, accepted_on: day(1) }), /E-file first/);
+  assert.match(await no(400, A, "POST", "/bookings", { ...body, limitation_ok: false }), /limitation/);
+  await no(422, A, "POST", "/bookings", { ...body, efiling_no: "call 9876543210" });
+  let b = (await pay(await post(A, "/bookings", body))).b;
+  assert.equal(b.filing.file_by, fileBy(day(0), 7));
+  const assign = async () => { await post(ADMIN, `/admin/bookings/${b.id}/assign`, { proxy_id: B.id }); return post(B, `/bookings/${b.id}/accept`, { no_conflict: true }); };
+  let p = await assign();
+  assert.equal(p.filing.efiling_no, FILING.efiling_no, "the e-filing number is not masked");
+  await no(409, B, "POST", `/bookings/${b.id}/progress`, { to: "reached" });
+  await no(404, C, "POST", `/bookings/${b.id}/originals`, { tracking: "DTDC 1" }).catch(() => no(403, C, "POST", `/bookings/${b.id}/originals`, { tracking: "DTDC 1" }));
+  await no(422, A, "POST", `/bookings/${b.id}/originals`, { tracking: "Ring 98765 43210" });
+  await no(422, A, "POST", `/bookings/${b.id}/originals`, { tracking: "Ring 98765 43210" });
+  await post(A, `/bookings/${b.id}/originals`, { tracking: "Blue Dart 98765432101" });
+  assert.equal((await ok(B, "GET", `/bookings/${b.id}`)).filing.tracking, "Blue Dart 98765432101");
+  await no(400, B, "POST", `/bookings/${b.id}/originals`, {});
+  await post(B, `/bookings/${b.id}/originals`, { checked: true });
+  await no(409, A, "POST", `/bookings/${b.id}/originals`, { tracking: "again" });
+
+  await post(ADMIN, `/admin/bookings/${b.id}/release`, { reason: "Proxy is unwell" });
+  b = await ok(A, "GET", `/bookings/${b.id}`);
+  assert.deepEqual([b.filing.received_at, b.filing.tracking, b.filing.efiling_no], [undefined, undefined, FILING.efiling_no], "a new proxy does not have the originals");
+  await assign();
+  await post(A, `/bookings/${b.id}/originals`, { tracking: "By hand" });
+  await post(B, `/bookings/${b.id}/originals`, { checked: true });
+
+  await desk.sweep();
+  assert.equal(told(A, "Filing deadline is close"), 0);
+  await pool.query("UPDATE ph_bookings SET filing = jsonb_set(filing, '{file_by}', to_jsonb($2::text)) WHERE id = $1", [b.id, day(2)]);
+  await desk.sweep(); await desk.sweep();
+  assert.deepEqual([told(A, "Filing deadline is close"), told(B, "Filing deadline is close")], [1, 1], "each side hears once");
+
+  await post(B, `/bookings/${b.id}/progress`, { to: "reached" });
+  await post(B, `/bookings/${b.id}/progress`, { to: "in_court" });
+  const report = { outcome: "Filed", diary_no: "DN/9876543210", note: "Accepted at the counter, no objections.", next_date: day(3) };
+  await no(400, B, "POST", `/bookings/${b.id}/report`, { ...report, outcome: "Adjourned" });
+  await no(400, B, "POST", `/bookings/${b.id}/report`, { ...report, diary_no: "" });
+  await no(400, B, "POST", `/bookings/${b.id}/report`, { ...report, next_date: "2027-02-31" });
+  assert.match(await no(400, B, "POST", `/bookings/${b.id}/report`, report), /stamped receipt/);
+  await post(B, `/bookings/${b.id}/files`, { file: { name: "receipt.pdf", data: PDF } });
+  await post(B, `/bookings/${b.id}/report`, report);
+  assert.equal((await ok(A, "GET", `/bookings/${b.id}`)).report, undefined, "LC checks it first");
+  await post(ADMIN, `/admin/bookings/${b.id}/report`, { action: "share", note: report.note });
+  b = await post(A, `/bookings/${b.id}/confirm`);
+  assert.deepEqual([b.status, b.report.diary_no, b.orders.length], ["closed", "DN/9876543210", 1]);
+  assert.equal((await ok(ADMIN, "GET", `/bookings/${b.id}`)).payout, "due");
+});
+
+test("a next date is reminded once, and the same proxy can be asked for", async () => {
+  const RealDate = Date;
+  const noon = Date.parse(`${day(0)}T12:00:00+05:30`);
+  const { b } = await confirmed(48);
+  await pool.query("UPDATE ph_bookings SET case_title = 'Next v. Date', status = 'closed', report_shared_at = now(), report = $2 WHERE id = $1", [b.id, JSON.stringify({ outcome: "Adjourned", next_date: day(4), shared_note: "x" })]);
+  const title = "/advocate/proxy?again=" + b.id;
+  const sweepAt = async (time) => {
+    global.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [time])); } static now() { return time; } };
+    try { await desk.sweep(); } finally { global.Date = RealDate; }
+  };
+  await sweepAt(noon);
+  assert.equal(told(A, title), 0, "four days before");
+  await pool.query("UPDATE ph_bookings SET report = jsonb_set(report, '{next_date}', to_jsonb($2::text)) WHERE id = $1", [b.id, day(3)]);
+  await sweepAt(noon - 10 * HOUR);
+  assert.equal(told(A, title), 0, "not at night");
+  await sweepAt(noon); await sweepAt(noon);
+  assert.equal(told(A, title), 1);
+
+  await pool.query("UPDATE ph_bookings SET nudged = '' WHERE id = $1", [b.id]);
+  const again = (await pay(await book(1, { case_title: "next v. date", date: day(3), time: "10:00", prefer_from: b.id }))).b;
+  await sweepAt(noon);
+  assert.equal(told(A, title), 1, "no reminder once that date is booked");
+  const [first] = (await ok(ADMIN, "GET", `/bookings/${again.id}`)).candidates;
+  assert.deepEqual([first.id, first.notes[0]], [B.id, "The advocate asked for this proxy"]);
+  assert.equal((await pool.query("SELECT prefer_id FROM ph_bookings WHERE id = $1", [(await book(48, { prefer_from: 999999 })).id])).rows[0].prefer_id, null);
 });
