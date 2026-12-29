@@ -67,6 +67,8 @@ const AdvocateTeam = lazyNamed(() => import("@/pages/advocate/AdvocateTeam"), "A
 const AdvocateChat = lazyNamed(() => import("@/pages/advocate/AdvocateChat"), "AdvocateChat");
 const AdvocateLawBot = lazyNamed(() => import("@/pages/advocate/AdvocateLawBot"), "AdvocateLawBot");
 const AdvocateJudges = lazyNamed(() => import("@/pages/advocate/AdvocateJudges"), "AdvocateJudges");
+const MyDay = lazyNamed(() => import("@/pages/advocate/MyDay"), "MyDay");
+const CasePage = lazyNamed(() => import("@/pages/advocate/CasePage"), "CasePage");
 const ChamberLook = lazyNamed(() => import("@/pages/advocate/ChamberLook"), "ChamberLook");
 const Letterhead = lazyNamed(() => import("@/pages/advocate/Letterhead"), "Letterhead");
 const AdminDateHelp = lazyNamed(() => import("@/pages/admin/AdminDateHelp"), "AdminDateHelp");
@@ -235,7 +237,8 @@ function AdvocatePortal() {
         <PortalPages>
           <Switch>
             <Route path="/advocate/overview" component={AdvocateDashboard} />
-            <Route path="/advocate">{PROXY_ONLY ? <Redirect to="/advocate/proxy" replace /> : <AdvocateToday />}</Route>
+            <Route path="/advocate">{PROXY_ONLY ? <Redirect to="/advocate/proxy" replace /> : <MyDay />}</Route>
+            <Route path="/advocate/court-day" component={AdvocateToday} />
             <Route path="/advocate/dashboard"><Redirect to="/advocate" /></Route>
             {/* The old Calls page showed sample clients only; real consultations live in Bookings. */}
             <Route path="/advocate/calls"><Redirect to="/advocate/bookings" /></Route>
@@ -262,6 +265,7 @@ function AdvocatePortal() {
             <Route path="/advocate/lawbot" component={PROXY_ONLY ? LawBotComingSoon : AdvocateLawBot} />
             <Route path="/advocate/judges" component={AdvocateJudges} />
             <Route path="/advocate/cases" component={MyDiary} />
+            <Route path="/advocate/cases/:id" component={CasePage} />
             <Route path="/advocate/updates" component={CaseUpdatesBoard} />
             <Route path="/advocate/login"><Redirect to="/login" /></Route>
             <Route path="/advocate/onboarding"><Redirect to="/advocate" /></Route>

@@ -14,6 +14,7 @@ import {
   Download,
   LockKeyhole,
 } from "lucide-react";
+import { Link } from "wouter";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { format } from "date-fns";
 import { useQueryClient } from "@tanstack/react-query";
@@ -67,7 +68,7 @@ export function MyDiary() {
 
   const handleDelete = (item: ChamberCase) => {
     const question = item.chamberPrivate
-      ? `Delete "${item.caseTitle}" with its notes, work and dates? This cannot be undone. Download your chamber first if you may need it.`
+      ? `Delete "${item.caseTitle}" with its notes, papers, work and dates? This cannot be undone. Download your chamber first if you may need it.`
       : "Are you sure you want to delete this case?";
     if (confirm(question)) deleteCase({ id: item.id });
   };
@@ -160,7 +161,7 @@ export function MyDiary() {
               <div className="flex justify-between items-start mb-3 gap-4">
                 <div className="flex-1">
                   <h3 className="text-lg font-bold text-foreground leading-tight">
-                    {c.caseTitle}
+                    {c.chamberPrivate ? <Link href={`/advocate/cases/${c.id}`} className="underline-offset-4 hover:underline">{c.caseTitle}</Link> : c.caseTitle}
                   </h3>
                   <span className="text-sm font-mono text-muted-foreground mt-1 inline-block bg-background px-2 py-0.5 rounded border border-border">
                     {c.caseNumber}

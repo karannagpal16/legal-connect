@@ -3,7 +3,6 @@ import { Link, useLocation } from "wouter";
 import {
   BarChart3,
   Bell,
-  BookOpen,
   BriefcaseBusiness,
   CalendarDays,
   CheckCheck,
@@ -102,7 +101,6 @@ const fullNavigation: Record<AppRole, NavItem[]> = {
     { label: "Chamber look", href: "/advocate/look", icon: Palette },
     { label: "Chamber Vault", href: "/advocate/chamber", icon: Vault },
     { label: "Identity Vault", href: "/advocate/identity-vault", icon: ShieldCheck },
-    { label: "Court diary", href: "/advocate/diary", icon: BookOpen },
     ...proxyDesk.advocate.map((item) => (item.label === "Account" ? { ...item, label: "Proxy account" } : item)),
     { label: "Bookings", href: "/advocate/bookings", icon: CalendarDays },
     { label: "Earnings", href: "/advocate/revenue", icon: ReceiptIndianRupee },

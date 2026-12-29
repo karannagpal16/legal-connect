@@ -18,7 +18,7 @@ Module._load = function patched(request, ...rest) {
 };
 
 const TITLE = "ZQTITLE v State", NUMBER = "ZQNUM/77/2026", COURT = "ZQCOURT Saket", NOTES = "ZQNOTES secret", DIARY = "ZQDIARY client admits", TASK = "ZQTASK draft reply";
-const SECRETS = /ZQ(TITLE|NUM|COURT|NOTES|DIARY|TASK|STAGE)/;
+const SECRETS = /ZQ(PAPER|TITLE|NUM|COURT|NOTES|DIARY|TASK|STAGE)/;
 const users = {};
 const password = crypto.randomBytes(12).toString("base64url");
 const sql = async (text, params) => (await pool.query(text, params)).rows;
@@ -37,7 +37,11 @@ async function ok(who, method, url, body) {
   assert.ok(result.status < 300, `${who} ${method} ${url}: ${result.status} ${result.text.slice(0, 200)}`);
   return result.data;
 }
-const soon = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+const soon = (days) => new Date(Date.now() + days * 86400000).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+const PDF = Buffer.from("%PDF-1.4 ZQPAPER client confession");
+const sendPaper = (who, key, data, type = "application/pdf", name = "ZQPAPER order.pdf") => fetch(`http://127.0.0.1:${PORT}/api/my-chamber/cases/${key}/papers`, {
+  method: "POST", headers: { Authorization: `Bearer ${users[who].token}`, "Content-Type": type, "X-File-Name": encodeURIComponent(name), "X-Paper-Kind": "Order" }, body: data,
+});
 
 /** Every plain GET address the server knows, read from its own source, so new list pages are covered too. */
 function listAddresses() {
@@ -54,7 +58,7 @@ async function sweep(who) {
   }
 }
 
-let id, chamberId;
+let id, chamberId, paperId;
 test.before(async () => {
   require("./server");
   for (let i = 0; ; i += 1) {
@@ -78,6 +82,9 @@ test.before(async () => {
   await ok("owner", "PATCH", `/api/workspaces/advocate/cases/${id}/status`, { stage: "ZQSTAGE evidence" });
   await ok("owner", "PUT", `/api/cases/${id}`, { nextDate: soon(6), judgeName: "A Judge", status: "Pending" });
   await ok("owner", "POST", `/api/chamber/today/hearings/${id}/assign`, { hearingDate: soon(6), assignedTo: users.owner.id });
+  const paper = await sendPaper("owner", id, PDF);
+  assert.equal(paper.status, 201);
+  paperId = (await paper.json()).id;
 });
 test.after(() => setTimeout(() => process.exit(process.exitCode || 0), 50));
 
@@ -86,6 +93,8 @@ const casePaths = (key) => [
   ["POST", `/api/cases/${key}/updates`, { message: "a long enough message", publishImmediately: true }], ["GET", `/api/cases/${key}/communications`], ["POST", `/api/cases/${key}/communications`, { summary: "hello" }],
   ["POST", `/api/cases/${key}/complete`, {}], ["POST", `/api/cases/${key}/documents`, {}], ["GET", `/api/cases/${key}/documents/${crypto.randomUUID()}`], ["GET", `/api/cases/${key}/privacy`], ["PUT", `/api/cases/${key}/privacy`, { dateHelp: true, support: true }],
   ["POST", `/api/admin/cases/${key}/assign`, { advocateId: users.stranger.id }], ["POST", `/api/admin/cases/${key}/lc-message`, { message: "a long enough message" }], ["POST", "/api/case-updates", { caseId: key, message: "hello there" }],
+  ["GET", `/api/my-chamber/cases/${key}`], ["POST", `/api/my-chamber/cases/${key}/hearings`, { date: soon(-1), outcome: "heard" }], ["POST", `/api/my-chamber/cases/${key}/papers`, {}],
+  ["GET", `/api/my-chamber/cases/${key}/papers/${paperId}`], ["DELETE", `/api/my-chamber/cases/${key}/papers/${paperId}`], ["POST", `/api/my-chamber/cases/${key}/tasks`, { title: "peek" }],
   ["POST", "/api/chamber/tasks", { caseId: key, title: "peek" }], ["POST", `/api/chamber/today/hearings/${key}/assign`, { hearingDate: soon(6), assignedTo: users.stranger.id }], ["POST", "/api/reminders/ndoh/schedule", { caseId: key, nextDate: soon(6) }],
 ];
 
@@ -150,6 +159,8 @@ test("a junior sees only what they are given, and nothing after leaving", async 
   await ok("junior", "POST", `/api/chamber/today/hearings/${id}/accept`, { hearingDate: soon(6) });
   assert.equal((await call("junior", "GET", `/api/cases/${id}/updates`)).status, 403, "one hearing does not open the whole file");
   assert.equal((await call("junior", "DELETE", `/api/cases/${id}`)).status, 403);
+  for (const url of [`/api/my-chamber/cases/${id}`, `/api/my-chamber/cases/${id}/papers/${paperId}`]) assert.equal((await call("junior", "GET", url)).status, 403);
+  assert.equal((await sendPaper("junior", id, PDF)).status, 403);
 
   await sql("UPDATE chamber_members SET status = 'removed' WHERE user_id = $1", [users.junior.id]);
   assert.equal((await call("junior", "POST", `/api/chamber/today/hearings/${id}/accept`, { hearingDate: soon(6) })).status, 404);
@@ -232,9 +243,78 @@ test("the chamber's identity is private, checked and stored encrypted", async ()
   assert.equal((await ok("owner", "GET", url)).identity, null);
 });
 
+test("papers are stored encrypted, checked, and come back unchanged", async () => {
+  const [stored] = await sql("SELECT sealed FROM chamber_papers WHERE id = $1", [paperId]);
+  assert.ok(!Buffer.from(stored.sealed).includes("ZQPAPER"));
+  const url = `/api/my-chamber/cases/${id}/papers/${paperId}`;
+  const back = await fetch(`http://127.0.0.1:${PORT}${url}`, { headers: { Authorization: `Bearer ${users.owner.token}` } });
+  assert.deepEqual(Buffer.from(await back.arrayBuffer()), PDF);
+  assert.match(back.headers.get("content-disposition"), /^attachment/);
+  assert.equal((await sendPaper("owner", id, Buffer.from("<html>"), "text/html")).status, 415);
+  assert.equal((await sendPaper("owner", id, Buffer.from("<html> not a pdf"))).status, 400);
+  assert.equal((await sendPaper("owner", id, Buffer.concat([PDF, Buffer.alloc(10 * 1024 * 1024)])).catch(() => ({ status: 413 }))).status, 413);
+  await sql("INSERT INTO chamber_papers (case_id, file_name, kind, mime_type, size_bytes, sealed) VALUES ($1, 'big', 'Other', 'application/pdf', $2, '')", [id, 100 * 1024 * 1024 - 5]);
+  assert.match((await (await sendPaper("owner", id, PDF)).json()).error, /full/);
+  await sql("DELETE FROM chamber_papers WHERE file_name = 'big'");
+  // A paper's id is no use through another case.
+  const [other] = await sql("INSERT INTO cases (user_id, title, chamber_private) VALUES ($1, 'Other', true) RETURNING id", [users.stranger.id]);
+  assert.equal((await call("stranger", "GET", `/api/my-chamber/cases/${other.id}/papers/${paperId}`)).status, 404);
+  assert.ok((await call("owner", "GET", "/api/my-chamber/export")).text.includes("ZQPAPER order.pdf"));
+});
+
+test("recording a hearing moves LDOH and NDOH, and keeps the history", async () => {
+  const { id: key } = await ok("owner", "POST", "/api/cases", { caseTitle: "ZQTITLE two", caseNumber: "ZQNUM/2", courtName: "Dwarka", nextDate: soon(-2) });
+  const hearing = (body) => call("owner", "POST", `/api/my-chamber/cases/${key}/hearings`, body);
+  const dates = async () => { const { brief } = await ok("owner", "GET", `/api/my-chamber/cases/${key}`); return [brief.lastDate, brief.nextDate]; };
+  const day = (date = "") => ok("owner", "GET", `/api/my-chamber/day?date=${date}`);
+  const has = (list) => list.some((item) => item.id === key);
+  assert.ok(has((await day()).overdue), "a past date with no result is shown");
+  for (const bad of [{ date: soon(1) }, { date: "2026-02-31" }, { outcome: "won" }, { nextDate: soon(-2) }, { outcome: "disposed", nextDate: soon(9) }, { nextPurpose: "lunch" }]) {
+    assert.equal((await hearing({ date: soon(-2), outcome: "adjourned", ...bad })).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await hearing({ date: soon(-2), outcome: "adjourned", nextDate: soon(3), nextPurpose: "evidence", note: "ZQNOTES adjourned" })).status, 201);
+  assert.deepEqual(await dates(), [soon(-2), soon(3)]);
+  assert.ok(!has((await day()).overdue) && has((await day()).coming) && has((await day(soon(3))).hearings) && has((await day(soon(-2))).hearings));
+  assert.equal((await hearing({ date: soon(-30), outcome: "heard", nextDate: soon(-2) })).data.historyOnly, true);
+  assert.deepEqual(await dates(), [soon(-2), soon(3)], "an older hearing does not disturb the dates");
+  await hearing({ date: soon(-2), outcome: "part_heard", nextDate: soon(4) });
+  assert.deepEqual(await dates(), [soon(-2), soon(4)], "the same date can be corrected");
+  const page = await ok("owner", "GET", `/api/my-chamber/cases/${key}`);
+  assert.deepEqual(page.hearings.map((item) => [item.date, item.outcome]), [[soon(-2), "part_heard"], [soon(-30), "heard"]]);
+
+  await ok("owner", "POST", `/api/my-chamber/cases/${key}/tasks`, { title: "ZQTASK file reply", due: soon(1) });
+  const [task] = (await day()).tasks.filter((item) => item.caseId === key);
+  assert.equal(task.due, soon(1));
+  await ok("owner", "PATCH", `/api/my-chamber/cases/${key}/tasks/${task.id}`, { done: true });
+  assert.ok(!has((await day()).tasks.map((item) => ({ id: item.caseId }))));
+
+  await hearing({ date: soon(0), outcome: "disposed" });
+  assert.deepEqual(await dates(), [soon(0), null]);
+  assert.ok(!has((await day()).undated));
+  await sweep("admin");
+  await sweep("stranger");
+  await ok("owner", "DELETE", `/api/cases/${key}`);
+});
+
+test("one reminder a day, India time, with no client names", async () => {
+  const { createChamberWork } = require("./chamber-work");
+  const sent = [];
+  const work = createChamberWork({ db: { query: (text, params) => pool.query(text, params) }, notify: async (item) => sent.push(item), resolveRecipients: async (ids) => ids, portalUrl: (url) => url });
+  const [row] = await sql("INSERT INTO cases (user_id, title, next_date, status, chamber_private) VALUES ($1, 'ZQTITLE three', '2031-05-06', 'Active', true) RETURNING id", [users.owner.id]);
+  await work.sendReminders(new Date("2031-05-05T12:00:00Z")); // 5:30 pm in India
+  assert.equal(sent.length, 0);
+  await work.sendReminders(new Date("2031-05-05T12:40:00Z")); // 6:10 pm
+  await work.sendReminders(new Date("2031-05-05T13:00:00Z"));
+  await work.sendReminders(new Date("2031-05-06T01:40:00Z")); // 7:10 am on the day
+  const mine = sent.filter((item) => item.recipients[0] === users.owner.id);
+  assert.deepEqual(mine.map((item) => item.title), ["1 hearing tomorrow", "1 hearing today"]);
+  assert.ok(!SECRETS.test(JSON.stringify(sent)));
+  await sql("DELETE FROM cases WHERE id = $1", [row.id]);
+});
+
 test("the advocate can delete a case and nothing is left behind", async () => {
   await ok("owner", "DELETE", `/api/cases/${id}`);
-  for (const [table, column] of [["cases", "id"], ["case_updates", "case_id"], ["case_hearing_assignments", "case_id"], ["chamber_tasks", "case_id"], ["chamber_access_log", "case_id"], ["reminder_jobs", "case_id"]]) {
+  for (const [table, column] of [["cases", "id"], ["case_updates", "case_id"], ["case_hearing_assignments", "case_id"], ["chamber_tasks", "case_id"], ["chamber_access_log", "case_id"], ["chamber_papers", "case_id"], ["case_hearing_updates", "case_id"], ["reminder_jobs", "case_id"]]) {
     assert.equal((await sql(`SELECT 1 FROM ${table} WHERE ${column}::text = $1`, [id])).length, 0, table);
   }
   assert.equal((await sql("SELECT 1 FROM notifications WHERE message ~ 'ZQ'")).length, 0);

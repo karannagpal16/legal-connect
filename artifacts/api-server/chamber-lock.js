@@ -26,7 +26,7 @@ const uuidOf = (value) => {
 };
 const dateOnly = (value) => (/^\d{4}-\d{2}-\d{2}/.test(String(value || "")) ? String(value).slice(0, 10) : null);
 
-function createChamberLock({ db, sendJson, readBody, getAuthUser, canSeeAll, canAccessStoredCase, resolveDatabaseUserId, isUuid, notify, resolveRecipients, resolveAdminRecipients, portalUrl, presentCase, scheduleReminders, deleteStoredFile }) {
+function createChamberLock({ db, sendJson, readBody, getAuthUser, canSeeAll, canAccessStoredCase, resolveDatabaseUserId, isUuid, notify, resolveRecipients, resolveAdminRecipients, portalUrl, presentCase, deleteStoredFile }) {
   const rows = async (sql, params = []) => (await db.query(sql, params)).rows;
 
   async function loadCase(id) {
@@ -178,7 +178,7 @@ function createChamberLock({ db, sendJson, readBody, getAuthUser, canSeeAll, can
     }
     // These older routes pass through LC, or do not keep the file, so they stay shut for private cases.
     if (part === "communications" || /^updates\/.+\/replies$/.test(part)) return done(409, { ok: false, error: "Client messages are not open for private cases yet." });
-    if (part === "documents" && req.method === "POST") return done(409, { ok: false, error: "Paper storage for private cases is not ready yet. Please keep the original with you." });
+    if (part === "documents" && req.method === "POST") return done(409, { ok: false, error: "Open the case and add the paper there. Papers on private cases are stored encrypted." });
     return false;
   }
 
@@ -242,7 +242,6 @@ function createChamberLock({ db, sendJson, readBody, getAuthUser, canSeeAll, can
         eventType: "chamber_dates_updated", title: "Legal Connect updated a date", message: `${row.title}: next date ${next || "not fixed"}. Please check it against the order sheet.`,
         recipients: await resolveRecipients([row.user_id]), payload: { caseId: row.id, targetUrl: "/advocate/cases" }, ctaLabel: "Open my cases", ctaUrl: portalUrl("/advocate/cases"), priority: "high",
       });
-      if (next && next !== before.nextDate) await scheduleReminders({ id: row.id, nextDate: next, title: row.title }, row.user_id);
       return done(200, { ok: true, case: dateView(updated) });
     }
     if (match?.[1] === "support-view" && req.method === "GET") {
@@ -294,7 +293,7 @@ function createChamberLock({ db, sendJson, readBody, getAuthUser, canSeeAll, can
       await about("case_updates", "created_at, message", "created_at"),
       await about("case_hearing_updates", "hearing_date, outcome, next_hearing_date, court_directions, internal_note", "hearing_date"),
       await about("chamber_tasks", "title, details, assignee_name, status, due_at", "created_at"),
-      await about("case_documents", "file_name, category, created_at", "created_at"),
+      [...await about("case_documents", "file_name, category, created_at", "created_at"), ...await about("chamber_papers", "file_name, kind AS category, created_at", "created_at")],
       await about("case_fees", "label, amount, status, due_date", "created_at"),
       await about("chamber_access_log", "created_at, actor_name, actor_side, detail", "created_at"),
     ];

@@ -16,6 +16,7 @@ const { quoteProduct } = require("./products");
 const { createSupervision } = require("./supervision");
 const { createChamberLock } = require("./chamber-lock");
 const { createChamberIdentity } = require("./chamber-identity");
+const { createChamberWork } = require("./chamber-work");
 const { answerWithClaude } = require("./claude-answer");
 const {
   canPostProxyMission,
@@ -3370,13 +3371,29 @@ const chamberLock = createChamberLock({
   resolveAdminRecipients: () => resolveAdminRecipients(),
   portalUrl: (...args) => portalUrl(...args),
   presentCase: (row) => enrichWorkspaceCase(mapCase(row)),
-  scheduleReminders: (...args) => strategyFeatures.scheduleNdohRemindersForCase(...args),
   deleteStoredFile: async ({ storage_key: key, provider }) => {
     if (provider !== "s3") return false;
     const url = presignS3Url({ method: "DELETE", bucket: config.s3Bucket, region: config.s3Region, key, accessKeyId: config.s3AccessKeyId, secretAccessKey: config.s3SecretAccessKey, sessionToken: config.s3SessionToken, expiresSeconds: 120 });
     const response = await fetch(url, { method: "DELETE", signal: AbortSignal.timeout(10000) });
     return response.ok || response.status === 404;
   },
+});
+
+const chamberWork = createChamberWork({
+  db,
+  sendJson: (...args) => sendJson(...args),
+  readBody: (req) => readBody(req),
+  readRawBody: (...args) => readRawBody(...args),
+  getAuthUser: (req) => getAuthUser(req),
+  resolveDatabaseUserId: (user) => resolveDatabaseUserId(user),
+  isUuid: (value) => isUuid(value),
+  lock: chamberLock,
+  presentCase: (row) => enrichWorkspaceCase(mapCase(row)),
+  notify: (...args) => notify(...args),
+  resolveRecipients: (...args) => resolveRecipients(...args),
+  portalUrl: (...args) => portalUrl(...args),
+  encryptBuffer,
+  decryptBuffer,
 });
 
 const chamberIdentity = createChamberIdentity({
@@ -6232,7 +6249,8 @@ const server = http.createServer(async (req, res) => {
           ctaUrl: portalUrl(authUser.role === "advocate" ? "/advocate/cases" : authUser.role === "admin" || authUser.role === "rna" ? "/admin/cases" : "/client"),
           priority: "high",
         });
-        await strategyFeatures.scheduleNdohRemindersForCase(
+        // Private cases get the chamber's own daily reminder instead (chamber-work.js).
+        if (!isPrivateCase) await strategyFeatures.scheduleNdohRemindersForCase(
           { id: mapped.id, nextDate: upcomingDate, title: mapped.caseTitle || mapped.title },
           mapped.userId || authUser.id,
         );
@@ -9599,6 +9617,7 @@ async function initializeDatabase() {
     await settlementLedger.ensureSchema();
     await proxyDesk.ensureSchema();
     proxyDesk.start();
+    if (!config.proxyHubOnly) chamberWork.start();
     settlementLedger.startTicker(async (taskId) => {
       if (db.dbAvailable) {
         const result = await db.query("SELECT * FROM tasks WHERE id = $1 LIMIT 1", [taskId]);
@@ -11981,6 +12000,7 @@ server.on('request', async function strictRoleIsolatedRequest(req, res) {
           return;
         }
         if (await chamberIdentity.handle(req, res, url)) return;
+        if (await chamberWork.handle(req, res, url)) return;
         if (await supervision.handle(req, res, url)) return;
       }
       if (await handleStrictJwtAuthRoute(req, res, url)) return;
