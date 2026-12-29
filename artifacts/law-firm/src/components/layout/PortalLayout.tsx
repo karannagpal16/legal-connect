@@ -10,6 +10,7 @@ import {
   ChevronRight,
   CircleUserRound,
   FileSearch,
+  FileText,
   Gavel,
   Home,
   LayoutDashboard,
@@ -17,6 +18,7 @@ import {
   LogOut,
   Menu,
   MessageSquare,
+  Palette,
   ReceiptIndianRupee,
   Scale,
   ShieldCheck,
@@ -45,6 +47,7 @@ import {
 import { emitNotificationAction } from "@/lib/notificationBus";
 import { appPath, spaLocation } from "@/lib/appPath";
 import { PROXY_ONLY } from "@/lib/launch";
+import { useChamberIdentity, useChamberTheme } from "@/lib/chamberIdentity";
 import { useMe } from "@/pages/proxy/shared";
 
 interface NavItem {
@@ -95,6 +98,8 @@ const fullNavigation: Record<AppRole, NavItem[]> = {
     { label: "Today", href: "/advocate", icon: Home },
     { label: "My cases", href: "/advocate/cases", icon: FileSearch },
     { label: "Case updates", href: "/advocate/updates", icon: MessageSquare },
+    { label: "Letterhead", href: "/advocate/letterhead", icon: FileText },
+    { label: "Chamber look", href: "/advocate/look", icon: Palette },
     { label: "Chamber Vault", href: "/advocate/chamber", icon: Vault },
     { label: "Identity Vault", href: "/advocate/identity-vault", icon: ShieldCheck },
     { label: "Court diary", href: "/advocate/diary", icon: BookOpen },
@@ -316,6 +321,8 @@ export function PortalLayout({
   };
   const role = normaliseRole(session?.user.role || requiredRole);
   const items = navigation[role];
+  const { identity } = useChamberIdentity();
+  useChamberTheme(identity);
   const home = `/${role}`;
   const pageTitle = useMemo(() => {
     if (/\/proxy\/b\/\d+$/.test(location)) return "Booking";
@@ -349,8 +356,10 @@ export function PortalLayout({
       <aside className={`lc-sidebar ${sidebarOpen ? "open" : ""}`}>
         <div className="lc-sidebar-brand">
           <Link href={home}>
-            <span className="lc-brand-symbol"><Scale /></span>
-            <span><strong>Legal Connect</strong><small>{PROXY_ONLY ? "Proxy Hub" : "India's Legal OS"}</small></span>
+            {identity?.logo ? <span className={`lc-brand-logo ${identity.logoHasName ? "wide" : ""}`}><img src={identity.logo} alt={identity.logoHasName ? identity.firmName : ""} /></span> : <span className="lc-brand-symbol"><Scale /></span>}
+            {identity?.logo && identity.logoHasName ? null : identity
+              ? <span><strong>{identity.firmName}</strong><small>Mera Chamber</small></span>
+              : <span><strong>Legal Connect</strong><small>{PROXY_ONLY ? "Proxy Hub" : "India's Legal OS"}</small></span>}
           </Link>
           <button className="lc-sidebar-close" onClick={() => setSidebarOpen(false)} aria-label="Close navigation"><X /></button>
         </div>

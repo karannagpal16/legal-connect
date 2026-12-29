@@ -1,0 +1,35 @@
+.lc-letter-frame { container-type: inline-size; overflow: hidden; border: 1px solid var(--lc-border); background: #fff; }
+.lc-letter-frame .lc-letter { min-height: 141.4cqw; font-size: calc(100cqw / 52); }
+.lc-letter { display: flex; flex-direction: column; background: #fff; color: #1b1b1b; font-family: Georgia, "Times New Roman", serif; line-height: 1.55; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.lc-letter header { display: flex; align-items: center; gap: 1.6em; padding: 2.4em 4em 1.4em; border-bottom: .14em solid var(--deep); }
+.lc-letter header > div { display: grid; min-width: 0; }
+.lc-letter header span, .lc-letter footer span { overflow-wrap: anywhere; }
+.lc-letter-logo img { display: block; max-width: 13em; max-height: 6em; object-fit: contain; }
+.lc-letter-named .lc-letter-logo img { max-width: 24em; max-height: 7em; }
+.lc-letter-firm { color: var(--deep); font-size: 2em; line-height: 1.2; }
+.lc-letter-tag { color: var(--on-white); font-size: .85em; letter-spacing: .14em; text-transform: uppercase; }
+.lc-letter-who { font-size: .9em; }
+.lc-letter-centre header { flex-direction: column; gap: .7em; text-align: center; }
+.lc-letter-side header { justify-content: space-between; }
+.lc-letter-side header > div { text-align: right; }
+.lc-letter-band header { border: 0; background: var(--deep); color: #fff; }
+.lc-letter-band .lc-letter-firm { color: #fff; }
+.lc-letter-band .lc-letter-tag { color: var(--on-deep); }
+.lc-letter-band .lc-letter-logo { border-radius: .4em; background: #fff; padding: .6em; }
+.lc-letter table { width: 100%; flex: 1; border-collapse: collapse; }
+.lc-letter thead td, .lc-letter tfoot td { height: 1.8em; padding: 0; }
+.lc-letter tbody td { padding: 0 4em; vertical-align: top; }
+.lc-letter p { margin: 0 0 1.1em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lc-letter-line { display: flex; justify-content: space-between; gap: 2em; margin-bottom: 1.1em; }
+.lc-letter-mode { font-weight: 700; text-decoration: underline; }
+.lc-letter-subject { font-weight: 700; }
+.lc-letter-body { text-align: justify; }
+.lc-letter-sign { break-inside: avoid; }
+.lc-letter footer { display: grid; justify-items: center; gap: .1em; margin: 0 4em; padding: .8em 0 1.6em; border-top: .07em solid var(--on-white); color: #444; font-size: .8em; text-align: center; break-inside: avoid; }
+.lc-print-only { display: none; }
+@media print {
+  html[data-letter] body > *:not(.lc-print-only) { display: none !important; }
+  html[data-letter], html[data-letter] body { background: #fff !important; }
+  .lc-print-only { display: block; }
+  .lc-print-only .lc-letter { min-height: 296mm; font-size: 11.5pt; }
+}

@@ -15,6 +15,7 @@ const { createSettlementLedger } = require("./settlement-ledger");
 const { quoteProduct } = require("./products");
 const { createSupervision } = require("./supervision");
 const { createChamberLock } = require("./chamber-lock");
+const { createChamberIdentity } = require("./chamber-identity");
 const { answerWithClaude } = require("./claude-answer");
 const {
   canPostProxyMission,
@@ -3376,6 +3377,16 @@ const chamberLock = createChamberLock({
     const response = await fetch(url, { method: "DELETE", signal: AbortSignal.timeout(10000) });
     return response.ok || response.status === 404;
   },
+});
+
+const chamberIdentity = createChamberIdentity({
+  db,
+  sendJson: (...args) => sendJson(...args),
+  readBody: (req) => readBody(req),
+  getAuthUser: (req) => getAuthUser(req),
+  resolveDatabaseUserId: (user) => resolveDatabaseUserId(user),
+  encryptText,
+  decryptText,
 });
 
 const masterBlueprint = createMasterBlueprint({
@@ -11969,6 +11980,7 @@ server.on('request', async function strictRoleIsolatedRequest(req, res) {
           sendJson(res, blocked.status, blocked.body);
           return;
         }
+        if (await chamberIdentity.handle(req, res, url)) return;
         if (await supervision.handle(req, res, url)) return;
       }
       if (await handleStrictJwtAuthRoute(req, res, url)) return;

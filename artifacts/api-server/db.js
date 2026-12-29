@@ -1,4 +1,5 @@
 const { ensureChamberLockSchema } = require("./chamber-lock");
+const { ensureChamberIdentitySchema } = require("./chamber-identity");
 
 const connectionString = process.env.DATABASE_URL || process.env.DB_URL;
 const isProduction = process.env.NODE_ENV === "production";
@@ -952,6 +953,7 @@ async function initDb() {
     `);
     await query(`CREATE INDEX IF NOT EXISTS case_fees_case_idx ON case_fees (case_id, status, due_date)`);
     await ensureChamberLockSchema(query);
+    await ensureChamberIdentitySchema(query);
 
     await checkConnection();
     migrationStatus = "up_to_date";

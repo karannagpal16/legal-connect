@@ -213,6 +213,25 @@ test("restarting makes older cases private without touching LC's own", async () 
   assert.deepEqual([await flag(old.id), await flag(booked.id)], [true, false]);
 });
 
+test("the chamber's identity is private, checked and stored encrypted", async () => {
+  const url = "/api/my-chamber/identity";
+  const png = `data:image/png;base64,${Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40)]).toString("base64")}`;
+  const good = { firmName: "ZQTITLE & Associates", advocateName: "Owner", addresses: ["Chamber 1", " "], primary: "#1A2B5C", accent: "#2e7d32", style: "side", logo: png, extra: "dropped" };
+  assert.equal((await ok("owner", "GET", url)).suggested.email, "owner@lock.test");
+  for (const bad of [{ firmName: "" }, { primary: "red" }, { logo: "data:image/svg+xml;base64,PHN2Zz4=" }, { logo: "https://x.test/a.png" }, { email: "nope" }, { addresses: ["a", "b", "c", "d", "e"] }]) {
+    assert.equal((await call("owner", "PUT", url, { ...good, ...bad })).status, 400, JSON.stringify(bad));
+  }
+  const { identity } = await ok("owner", "PUT", url, good);
+  assert.deepEqual([identity.primary, identity.addresses, identity.extra], ["#1a2b5c", ["Chamber 1"], undefined]);
+  assert.deepEqual((await ok("owner", "GET", url)).identity, identity);
+  assert.equal((await ok("stranger", "GET", url)).identity, null);
+  for (const who of ["admin", "client"]) assert.equal((await call(who, "GET", url)).status, 403);
+  assert.ok(!SECRETS.test((await sql("SELECT sealed FROM chamber_identity"))[0].sealed));
+  await sweep("admin");
+  await ok("owner", "DELETE", url);
+  assert.equal((await ok("owner", "GET", url)).identity, null);
+});
+
 test("the advocate can delete a case and nothing is left behind", async () => {
   await ok("owner", "DELETE", `/api/cases/${id}`);
   for (const [table, column] of [["cases", "id"], ["case_updates", "case_id"], ["case_hearing_assignments", "case_id"], ["chamber_tasks", "case_id"], ["chamber_access_log", "case_id"], ["reminder_jobs", "case_id"]]) {

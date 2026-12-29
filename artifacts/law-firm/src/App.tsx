@@ -67,6 +67,8 @@ const AdvocateTeam = lazyNamed(() => import("@/pages/advocate/AdvocateTeam"), "A
 const AdvocateChat = lazyNamed(() => import("@/pages/advocate/AdvocateChat"), "AdvocateChat");
 const AdvocateLawBot = lazyNamed(() => import("@/pages/advocate/AdvocateLawBot"), "AdvocateLawBot");
 const AdvocateJudges = lazyNamed(() => import("@/pages/advocate/AdvocateJudges"), "AdvocateJudges");
+const ChamberLook = lazyNamed(() => import("@/pages/advocate/ChamberLook"), "ChamberLook");
+const Letterhead = lazyNamed(() => import("@/pages/advocate/Letterhead"), "Letterhead");
 const AdminDateHelp = lazyNamed(() => import("@/pages/admin/AdminDateHelp"), "AdminDateHelp");
 const ChamberVault = lazyNamed(() => import("@/pages/advocate/ChamberVault"), "ChamberVault");
 const BookProxy = lazyNamed(() => import("@/pages/proxy/AdvocateDesk"), "BookProxy");
@@ -253,6 +255,8 @@ function AdvocatePortal() {
             {/* Team management lives in Chamber Vault; the old page called the admin-only user list (403). */}
             <Route path="/advocate/team"><Redirect to="/advocate/chamber" /></Route>
             <Route path="/advocate/chamber" component={ChamberVault} />
+            <Route path="/advocate/look" component={ChamberLook} />
+            <Route path="/advocate/letterhead" component={Letterhead} />
             <Route path="/advocate/identity-vault" component={IdentityVault} />
             <Route path="/advocate/chat" component={AdvocateChat} />
             <Route path="/advocate/lawbot" component={PROXY_ONLY ? LawBotComingSoon : AdvocateLawBot} />

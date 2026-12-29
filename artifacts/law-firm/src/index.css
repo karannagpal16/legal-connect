@@ -1972,3 +1972,18 @@
   .lc-id-vault-review li { grid-template-columns: 1fr; }
   .lc-id-vault-review em { justify-self: start; }
 }
+
+/* An advocate's own chamber colours (set by useChamberTheme) */
+[data-chamber] .lc-sidebar { border-right-color: rgba(255,255,255,.14); background: var(--chamber-deep); }
+[data-chamber] .lc-sidebar-brand, [data-chamber] .lc-sidebar-profile { border-color: rgba(255,255,255,.16); }
+[data-chamber] .lc-workspace-label { border-color: rgba(255,255,255,.16); background: rgba(255,255,255,.06); }
+[data-chamber] .lc-sidebar-brand small, [data-chamber] .lc-sidebar-nav .lc-nav-chevron { color: var(--chamber-on-deep); }
+[data-chamber] .lc-sidebar-nav a, [data-chamber] .lc-workspace-label small, [data-chamber] .lc-profile-copy small { color: rgba(255,255,255,.76); }
+[data-chamber] .lc-sidebar-nav a:hover { background: rgba(255,255,255,.08); color: #fff; }
+[data-chamber] .lc-sidebar-nav a.active { border-color: rgba(255,255,255,.24); background: rgba(255,255,255,.12); color: #fff; }
+[data-chamber] .lc-sidebar-nav a.active::before, [data-chamber] .lc-profile-avatar { background: var(--chamber-on-deep); }
+[data-chamber] .lc-profile-avatar { color: var(--chamber-deep); }
+[data-chamber] .lc-sidebar-brand strong { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.2; }
+.lc-brand-logo { display: grid; width: 46px; height: 42px; flex: 0 0 46px; place-items: center; border-radius: 6px; background: #fff; padding: 4px; }
+.lc-brand-logo.wide { width: 190px; height: 58px; flex-basis: 190px; }
+.lc-brand-logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
