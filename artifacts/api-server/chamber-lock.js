@@ -26,7 +26,7 @@ const uuidOf = (value) => {
 };
 const dateOnly = (value) => (/^\d{4}-\d{2}-\d{2}/.test(String(value || "")) ? String(value).slice(0, 10) : null);
 
-function createChamberLock({ db, sendJson, readBody, getAuthUser, canSeeAll, canAccessStoredCase, resolveDatabaseUserId, isUuid, notify, resolveRecipients, resolveAdminRecipients, portalUrl, presentCase, deleteStoredFile }) {
+function createChamberLock({ db, sendJson, readBody, getAuthUser, canSeeAll, canAccessStoredCase, resolveDatabaseUserId, isUuid, notify, resolveRecipients, resolveAdminRecipients, portalUrl, presentCase, listInvoices, deleteStoredFile }) {
   const rows = async (sql, params = []) => (await db.query(sql, params)).rows;
 
   async function loadCase(id) {
@@ -309,6 +309,9 @@ function createChamberLock({ db, sendJson, readBody, getAuthUser, canSeeAll, can
         table("Fees", mine(fees), ["Item", "Amount", "Status", "Due"], (f) => [f.label, f.amount, f.status, f.due_date])}${
         table("Access record", mine(log), ["When", "Who", "What"], (l) => [l.created_at, l.actor_side === "lc" ? `Legal Connect (${l.actor_name})` : l.actor_name, l.detail])}</section>`;
     });
+    const rupees = (paise) => (paise / 100).toLocaleString("en-IN", { style: "currency", currency: "INR" });
+    sections.push(table("Invoices", (await listInvoices(userId)).filter((item) => item.status !== "draft"), ["Number", "Date", "Client", "For", "Total", "Balance", "Status"],
+      (i) => [i.number, i.date, i.clientName, i.items.map((line) => `${line.what}: ${rupees(line.amount)}`).join("\n"), rupees(i.total), rupees(i.balance), i.status]));
     const html = `<!doctype html><html lang="en"><meta charset="utf-8"><title>My chamber</title><style>body{font:15px/1.5 Georgia,serif;max-width:900px;margin:32px auto;padding:0 16px}section{border-top:2px solid #222;margin-top:28px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:6px;text-align:left;vertical-align:top;white-space:pre-wrap}.n{white-space:pre-wrap}</style><h1>My chamber</h1><p>${cases.length} private ${cases.length === 1 ? "case" : "cases"}, copied on ${show(new Date())}.</p>${sections.join("")}</html>`;
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Disposition": 'attachment; filename="my-chamber.html"', "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" });
     res.end(html);

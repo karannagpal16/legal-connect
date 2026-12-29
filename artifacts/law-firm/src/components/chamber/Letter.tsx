@@ -1,3 +1,4 @@
+import type { CSSProperties, ReactNode } from "react";
 import { safeColours, type ChamberIdentity } from "@/lib/chamberIdentity";
 import "./letter.css";
 
@@ -6,15 +7,17 @@ export const blankLetter: LetterText = { ref: "", date: "", mode: "", to: "", su
 
 export const letterDate = (value: string) => (value ? new Date(`${value}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) : "");
 
-/** One A4 letter on the chamber's letterhead. Everything is sized in em, so the preview and the print match. */
-export function Letter({ identity, letter }: { identity: ChamberIdentity; letter: LetterText }) {
+const credentialsOf = (identity: ChamberIdentity) => [identity.designation, identity.enrolment && `Enrolment No. ${identity.enrolment}`].filter(Boolean);
+
+/** An A4 page on the chamber's letterhead. Everything is sized in em, so the preview and the print match. */
+export function LetterPage({ identity, children }: { identity: ChamberIdentity; children: ReactNode }) {
   const { deep, onDeep, onWhite } = safeColours(identity);
   const addresses = identity.addresses.filter(Boolean);
   const named = Boolean(identity.logo && identity.logoHasName);
   const contact = [identity.phone, identity.email, identity.website].filter(Boolean);
-  const credentials = [identity.designation, identity.enrolment && `Enrolment No. ${identity.enrolment}`].filter(Boolean);
+  const credentials = credentialsOf(identity);
   return (
-    <article className={`lc-letter lc-letter-${identity.style}${named ? " lc-letter-named" : ""}`} style={{ "--deep": deep, "--on-deep": onDeep, "--on-white": onWhite } as React.CSSProperties}>
+    <article className={`lc-letter lc-letter-${identity.style}${named ? " lc-letter-named" : ""}`} style={{ "--deep": deep, "--on-deep": onDeep, "--on-white": onWhite } as CSSProperties}>
       <header>
         {identity.logo ? <span className="lc-letter-logo"><img src={identity.logo} alt={named ? identity.firmName : ""} /></span> : null}
         <div>
@@ -26,12 +29,7 @@ export function Letter({ identity, letter }: { identity: ChamberIdentity; letter
       <table>
         <thead><tr><td /></tr></thead>
         <tbody><tr><td>
-          <div className="lc-letter-line"><span>{letter.ref ? `Ref: ${letter.ref}` : ""}</span><span>{letterDate(letter.date)}</span></div>
-          {letter.mode ? <p className="lc-letter-mode">{letter.mode}</p> : null}
-          {letter.to ? <p>To,{"\n"}{letter.to}</p> : null}
-          {letter.subject ? <p className="lc-letter-subject">Subject: {letter.subject}</p> : null}
-          <p className="lc-letter-body">{letter.body}</p>
-          {letter.body || letter.to ? <p className="lc-letter-sign">{letter.closing}{"\n\n\n\n"}<strong>{identity.advocateName}</strong>{credentials.map((line) => `\n${line}`)}</p> : null}
+          {children}
         </td></tr></tbody>
         <tfoot><tr><td /></tr></tfoot>
       </table>
@@ -40,5 +38,22 @@ export function Letter({ identity, letter }: { identity: ChamberIdentity; letter
         {contact.length ? <span>{contact.join("  |  ")}</span> : null}
       </footer>
     </article>
+  );
+}
+
+export function Signature({ identity, before }: { identity: ChamberIdentity; before: string }) {
+  return <p className="lc-letter-sign">{before}{"\n\n\n\n"}<strong>{identity.advocateName}</strong>{credentialsOf(identity).map((line) => `\n${line}`)}</p>;
+}
+
+export function Letter({ identity, letter }: { identity: ChamberIdentity; letter: LetterText }) {
+  return (
+    <LetterPage identity={identity}>
+      <div className="lc-letter-line"><span>{letter.ref ? `Ref: ${letter.ref}` : ""}</span><span>{letterDate(letter.date)}</span></div>
+      {letter.mode ? <p className="lc-letter-mode">{letter.mode}</p> : null}
+      {letter.to ? <p>To,{"\n"}{letter.to}</p> : null}
+      {letter.subject ? <p className="lc-letter-subject">Subject: {letter.subject}</p> : null}
+      <p className="lc-letter-body">{letter.body}</p>
+      {letter.body || letter.to ? <Signature identity={identity} before={letter.closing} /> : null}
+    </LetterPage>
   );
 }

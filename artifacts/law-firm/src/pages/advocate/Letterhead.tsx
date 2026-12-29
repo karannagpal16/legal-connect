@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import { useState } from "react";
 import { Link } from "wouter";
 import { blankLetter, Letter, type LetterText } from "@/components/chamber/Letter";
+import { printPage, PrintSheet } from "@/components/chamber/PrintSheet";
 import { useChamberIdentity } from "@/lib/chamberIdentity";
 
 const field = "mt-1 block w-full rounded-lg border border-border bg-background p-3 font-normal text-foreground";
@@ -12,15 +12,6 @@ const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kol
 export function Letterhead() {
   const { identity, isLoading, error } = useChamberIdentity();
   const [letter, setLetter] = useState<LetterText>({ ...blankLetter, date: today() });
-
-  useEffect(() => {
-    // Zero margins keep the browser from printing the site address on the letter.
-    const page = document.createElement("style");
-    page.textContent = "@page { size: A4; margin: 0; }";
-    document.head.append(page);
-    document.documentElement.dataset.letter = "on";
-    return () => { page.remove(); delete document.documentElement.dataset.letter; };
-  }, []);
 
   if (error) return <p role="alert" className="text-destructive">{error.message}</p>;
   if (isLoading) return <p className="text-muted-foreground">Loading…</p>;
@@ -38,14 +29,6 @@ export function Letterhead() {
   const area = (key: keyof LetterText, label: string, rows: number) => (
     <label className="block text-sm font-semibold">{label}<textarea className={field} rows={rows} value={letter[key]} onChange={(event) => setLetter({ ...letter, [key]: event.target.value })} /></label>
   );
-  // Browsers name the PDF after the page title.
-  const print = () => {
-    const title = document.title;
-    document.title = letter.subject || "Letter";
-    window.addEventListener("afterprint", () => { document.title = title; }, { once: true });
-    window.print();
-  };
-
   return (
     <div className="space-y-6">
       <div>
@@ -64,13 +47,13 @@ export function Letterhead() {
           {area("body", "Letter", 12)}
           {input("closing", "Closing")}
           <div className="flex flex-wrap gap-3">
-            <button type="button" className={button} onClick={print}>Print or save as PDF</button>
+            <button type="button" className={button} onClick={() => printPage(letter.subject || "Letter")}>Print or save as PDF</button>
             <Link href="/advocate/look" className="inline-flex min-h-[48px] items-center rounded-lg border border-border px-5 font-bold">Change letterhead</Link>
           </div>
         </div>
         <div className="xl:sticky xl:top-24"><div className="lc-letter-frame"><Letter identity={identity} letter={letter} /></div></div>
       </div>
-      {createPortal(<div className="lc-print-only"><Letter identity={identity} letter={letter} /></div>, document.body)}
+      <PrintSheet><Letter identity={identity} letter={letter} /></PrintSheet>
     </div>
   );
 }

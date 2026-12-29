@@ -67,6 +67,7 @@ const AdvocateTeam = lazyNamed(() => import("@/pages/advocate/AdvocateTeam"), "A
 const AdvocateChat = lazyNamed(() => import("@/pages/advocate/AdvocateChat"), "AdvocateChat");
 const AdvocateLawBot = lazyNamed(() => import("@/pages/advocate/AdvocateLawBot"), "AdvocateLawBot");
 const AdvocateJudges = lazyNamed(() => import("@/pages/advocate/AdvocateJudges"), "AdvocateJudges");
+const Invoices = lazyNamed(() => import("@/pages/advocate/Invoices"), "Invoices");
 const MyDay = lazyNamed(() => import("@/pages/advocate/MyDay"), "MyDay");
 const CasePage = lazyNamed(() => import("@/pages/advocate/CasePage"), "CasePage");
 const ChamberLook = lazyNamed(() => import("@/pages/advocate/ChamberLook"), "ChamberLook");
@@ -258,6 +259,7 @@ function AdvocatePortal() {
             {/* Team management lives in Chamber Vault; the old page called the admin-only user list (403). */}
             <Route path="/advocate/team"><Redirect to="/advocate/chamber" /></Route>
             <Route path="/advocate/chamber" component={ChamberVault} />
+            <Route path="/advocate/invoices" component={Invoices} />
             <Route path="/advocate/look" component={ChamberLook} />
             <Route path="/advocate/letterhead" component={Letterhead} />
             <Route path="/advocate/identity-vault" component={IdentityVault} />

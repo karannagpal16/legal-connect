@@ -296,6 +296,55 @@ test("recording a hearing moves LDOH and NDOH, and keeps the history", async () 
   await ok("owner", "DELETE", `/api/cases/${key}`);
 });
 
+test("invoices are numbered without gaps, frozen once issued, and private", async () => {
+  const { financialYear } = require("./chamber-invoices");
+  assert.deepEqual(["2026-03-31", "2026-04-01", "2027-01-01"].map(financialYear), ["2025-26", "2026-27", "2026-27"]);
+  const base = "/api/my-chamber/invoices", today = soon(0), fy = financialYear(today);
+  const good = { caseId: id, clientName: "ZQTITLE client", clientType: "business", date: today, taxNote: "note", items: [{ what: "ZQNOTES drafting", amount: "10000.50" }, { what: "Court fee", kind: "expense", amount: "500" }], advance: "500.50" };
+  const draft = async (change) => (await ok("owner", "POST", base, { ...good, ...change })).invoice;
+  for (const bad of [{ clientName: "" }, { items: [] }, { items: [{ what: "x", amount: "-5" }] }, { items: [{ what: "x", amount: "1.234" }] }, { advance: "99999" }, { date: "2026-02-31" }, { dueDate: "2020-01-01" }]) {
+    assert.equal((await call("owner", "POST", base, { ...good, ...bad })).status, 400, JSON.stringify(bad));
+  }
+  const [other] = await sql("SELECT id FROM cases WHERE user_id = $1 LIMIT 1", [users.stranger.id]);
+  assert.equal((await call("owner", "POST", base, { ...good, caseId: other.id })).status, 404, "another advocate's case cannot be named");
+  const first = await draft();
+  assert.deepEqual([first.total, first.balance, first.number], [1050050, 1000000, null]);
+  assert.match((await call("owner", "POST", `${base}/${first.id}/issue`)).data.error, /letterhead/);
+  await ok("owner", "PUT", "/api/my-chamber/identity", { firmName: "Firm", advocateName: "Owner", primary: "#112233", accent: "#445566" });
+  for (const bad of [{ pan: "12" }, { ifsc: "x" }, { upi: "no" }, { prefix: "a b" }, { startAt: 0 }]) assert.equal((await call("owner", "PUT", "/api/my-chamber/invoice-settings", bad)).status, 400, JSON.stringify(bad));
+  await ok("owner", "PUT", "/api/my-chamber/invoice-settings", { prefix: "rna", startAt: 7, accountNumber: "ZQNUM/1" });
+
+  const more = await Promise.all([draft(), draft(), draft()]);
+  const issued = await Promise.all([first, ...more].map((item) => ok("owner", "POST", `${base}/${item.id}/issue`)));
+  assert.deepEqual(issued.map(({ invoice }) => invoice.number).sort(), [7, 8, 9, 10].map((n) => `RNA/${fy}/${String(n).padStart(3, "0")}`));
+  assert.equal((await call("owner", "POST", `${base}/${first.id}/issue`)).status, 409);
+  assert.equal((await call("owner", "PUT", `${base}/${first.id}`, good)).status, 409);
+  assert.equal((await call("owner", "DELETE", `${base}/${first.id}`)).status, 409);
+  assert.equal((await call("owner", "POST", `${base}/${(await draft({ date: soon(1) })).id}/issue`)).status, 400, "no future date");
+  if (financialYear(soon(-1)) === fy) assert.match((await call("owner", "POST", `${base}/${(await draft({ date: soon(-1) })).id}/issue`)).data.error, /in order/);
+
+  const pay = (body) => call("owner", "POST", `${base}/${first.id}/payments`, { date: today, mode: "UPI", ...body });
+  assert.equal((await pay({ amount: "10000.01" })).status, 400, "not more than the balance");
+  assert.equal((await pay({ amount: "" })).status, 400);
+  const part = (await pay({ amount: "4000", tds: "1000" })).data.invoice;
+  assert.equal(part.balance, 500000);
+  assert.equal((await call("owner", "POST", `${base}/${first.id}/cancel`, { reason: "mistake" })).status, 409, "not while money is recorded");
+  await ok("owner", "DELETE", `${base}/${first.id}/payments/${part.payments[0].id}`);
+  assert.equal((await pay({ amount: "10000" })).data.invoice.payments[0].no, 2, "a receipt number is not used twice");
+  assert.equal((await ok("owner", "POST", `${base}/${more[0].id}/cancel`, { reason: "wrong client" })).invoice.balance, 0);
+
+  await ok("owner", "PUT", "/api/my-chamber/identity", { firmName: "New name", advocateName: "Owner", primary: "#112233", accent: "#445566" });
+  assert.equal((await ok("owner", "GET", base)).invoices.find((item) => item.id === first.id).printed.letterhead.firmName, "Firm");
+  assert.ok(!SECRETS.test((await sql("SELECT sealed FROM chamber_invoices UNION ALL SELECT sealed FROM chamber_invoice_settings")).map((row) => row.sealed).join()));
+  assert.equal((await ok("stranger", "GET", base)).invoices.length, 0);
+  assert.equal((await call("stranger", "POST", `${base}/${first.id}/payments`, { date: today, amount: "1" })).status, 404);
+  for (const who of ["admin", "client"]) for (const [method, url] of [["GET", base], ["POST", `${base}/${first.id}/cancel`], ["PUT", "/api/my-chamber/invoice-settings"]]) assert.equal((await call(who, method, url, method === "GET" ? undefined : {})).status, 403);
+  for (const who of ["admin", "stranger", "client"]) await sweep(who);
+  const old = `${Number(fy.slice(0, 4)) - 1}-05-01`;
+  assert.match((await ok("owner", "POST", `${base}/${(await draft({ date: old })).id}/issue`)).invoice.number, /\/001$/, "the first number is only for the year it was set in");
+  assert.ok((await call("owner", "GET", "/api/my-chamber/export")).text.includes(issued[0].invoice.number));
+});
+
 test("one reminder a day, India time, with no client names", async () => {
   const { createChamberWork } = require("./chamber-work");
   const sent = [];
@@ -318,4 +367,6 @@ test("the advocate can delete a case and nothing is left behind", async () => {
     assert.equal((await sql(`SELECT 1 FROM ${table} WHERE ${column}::text = $1`, [id])).length, 0, table);
   }
   assert.equal((await sql("SELECT 1 FROM notifications WHERE message ~ 'ZQ'")).length, 0);
+  const { invoices } = await ok("owner", "GET", "/api/my-chamber/invoices");
+  assert.ok(invoices.length >= 4 && invoices.every((item) => item.caseId === null), "accounts are kept when a case is deleted");
 });

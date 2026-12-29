@@ -17,6 +17,7 @@ const { createSupervision } = require("./supervision");
 const { createChamberLock } = require("./chamber-lock");
 const { createChamberIdentity } = require("./chamber-identity");
 const { createChamberWork } = require("./chamber-work");
+const { createChamberInvoices } = require("./chamber-invoices");
 const { answerWithClaude } = require("./claude-answer");
 const {
   canPostProxyMission,
@@ -3371,6 +3372,7 @@ const chamberLock = createChamberLock({
   resolveAdminRecipients: () => resolveAdminRecipients(),
   portalUrl: (...args) => portalUrl(...args),
   presentCase: (row) => enrichWorkspaceCase(mapCase(row)),
+  listInvoices: (userId) => chamberInvoices.list(userId),
   deleteStoredFile: async ({ storage_key: key, provider }) => {
     if (provider !== "s3") return false;
     const url = presignS3Url({ method: "DELETE", bucket: config.s3Bucket, region: config.s3Region, key, accessKeyId: config.s3AccessKeyId, secretAccessKey: config.s3SecretAccessKey, sessionToken: config.s3SessionToken, expiresSeconds: 120 });
@@ -3394,6 +3396,17 @@ const chamberWork = createChamberWork({
   portalUrl: (...args) => portalUrl(...args),
   encryptBuffer,
   decryptBuffer,
+});
+
+const chamberInvoices = createChamberInvoices({
+  db,
+  sendJson: (...args) => sendJson(...args),
+  readBody: (req) => readBody(req),
+  getAuthUser: (req) => getAuthUser(req),
+  resolveDatabaseUserId: (user) => resolveDatabaseUserId(user),
+  isUuid: (value) => isUuid(value),
+  encryptText,
+  decryptText,
 });
 
 const chamberIdentity = createChamberIdentity({
@@ -12001,6 +12014,7 @@ server.on('request', async function strictRoleIsolatedRequest(req, res) {
         }
         if (await chamberIdentity.handle(req, res, url)) return;
         if (await chamberWork.handle(req, res, url)) return;
+        if (await chamberInvoices.handle(req, res, url)) return;
         if (await supervision.handle(req, res, url)) return;
       }
       if (await handleStrictJwtAuthRoute(req, res, url)) return;
