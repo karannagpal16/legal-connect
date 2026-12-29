@@ -11,18 +11,33 @@ import {
   Scale,
   User as UserIcon,
   BookOpen,
+  Download,
+  LockKeyhole,
 } from "lucide-react";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { format } from "date-fns";
 import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { CaseDialog } from "@/components/forms/CaseDialog";
+import { CasePrivacyDialog } from "@/components/forms/CasePrivacyDialog";
+import { useAuth } from "@/lib/auth";
+
+type ChamberCase = Case & { cnr?: string | null; chamberPrivate?: boolean; dateHelp?: boolean; lastDate?: string | null };
+
+const showDate = (value?: string | null) => {
+  const date = value ? new Date(value) : null;
+  return date && !Number.isNaN(date.getTime()) ? format(date, "dd MMM yyyy") : "Not fixed";
+};
 
 export function MyDiary() {
   const { data: cases, isLoading } = useListCases();
   const [search, setSearch] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingCase, setEditingCase] = useState<Case | null>(null);
+  const [privacyCase, setPrivacyCase] = useState<Case | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const { session } = useAuth();
+  const isAdvocate = session?.user.role === "advocate";
 
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -33,13 +48,14 @@ export function MyDiary() {
         queryClient.invalidateQueries({ queryKey: ["/api/cases"] });
         toast({ title: "Case deleted successfully" });
       },
+      onError: (error) => toast({ title: "Case could not be deleted", description: error.message, variant: "destructive" }),
     },
   });
 
   const filteredCases = cases?.filter((c) => {
     const needle = search.trim().toLowerCase();
     if (!needle) return true;
-    const cnr = String((c as Case & { cnr?: string | null }).cnr || "");
+    const cnr = String((c as ChamberCase).cnr || "");
     return (
       String(c.caseTitle || "").toLowerCase().includes(needle)
       || String(c.caseNumber || "").toLowerCase().includes(needle)
@@ -49,9 +65,27 @@ export function MyDiary() {
     );
   });
 
-  const handleDelete = (id: number) => {
-    if (confirm("Are you sure you want to delete this case?")) {
-      deleteCase({ id });
+  const handleDelete = (item: ChamberCase) => {
+    const question = item.chamberPrivate
+      ? `Delete "${item.caseTitle}" with its notes, work and dates? This cannot be undone. Download your chamber first if you may need it.`
+      : "Are you sure you want to delete this case?";
+    if (confirm(question)) deleteCase({ id: item.id });
+  };
+
+  const downloadChamber = async () => {
+    setDownloading(true);
+    try {
+      const response = await fetch("/api/my-chamber/export", { headers: { Authorization: `Bearer ${session?.token}` } });
+      if (!response.ok) throw new Error("Please try again.");
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = "my-chamber.html";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+    } catch (error) {
+      toast({ title: "Your chamber could not be downloaded", description: error instanceof Error ? error.message : undefined, variant: "destructive" });
+    } finally {
+      setDownloading(false);
     }
   };
 
@@ -69,15 +103,22 @@ export function MyDiary() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-serif font-bold text-foreground">Case register</h1>
+          <h1 className="text-3xl font-serif font-bold text-foreground">{isAdvocate ? "My cases" : "Case register"}</h1>
           <p className="mt-1 text-muted-foreground">
-            Search and manage matters by title, case number, court, or CNR.
+            {isAdvocate
+              ? "Cases you add are private to your chamber. Legal Connect staff cannot open them."
+              : "Cases Legal Connect handles. Cases advocates keep in their own chambers are not shown here."}
           </p>
         </div>
 
+        {isAdvocate ? (
+          <button onClick={downloadChamber} disabled={downloading} className="flex min-h-[48px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-border px-5 font-bold text-foreground disabled:opacity-60 sm:ml-auto">
+            <Download className="h-4 w-4" /> {downloading ? "Preparing…" : "Download all"}
+          </button>
+        ) : null}
         <button
           onClick={openCreate}
-          className="flex items-center justify-center gap-2 bg-primary hover:bg-primary/90 text-primary-foreground px-6 py-4 rounded-xl font-bold shadow-lg shadow-primary/20 transition-all hover:-translate-y-1 hover:shadow-xl w-full sm:w-auto min-h-[48px]"
+          className="flex shrink-0 items-center justify-center gap-2 whitespace-nowrap bg-primary hover:bg-primary/90 text-primary-foreground px-6 py-4 rounded-xl font-bold shadow-lg shadow-primary/20 transition-all hover:-translate-y-1 hover:shadow-xl w-full sm:w-auto min-h-[48px]"
         >
           <Plus className="w-5 h-5" />
           Add New Case
@@ -111,7 +152,7 @@ export function MyDiary() {
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {filteredCases?.map((c) => (
+          {filteredCases?.map((c: ChamberCase) => (
             <div
               key={c.id}
               className="bg-card border border-border rounded-2xl p-5 hover:border-primary/50 transition-colors shadow-sm flex flex-col"
@@ -154,12 +195,17 @@ export function MyDiary() {
                 <div className="flex items-center gap-2 text-sm text-foreground col-span-2 font-medium">
                   <Calendar className="w-4 h-4 text-primary" />
                   <span className={c.nextDate === format(new Date(), "yyyy-MM-dd") ? "text-primary" : ""}>
-                    Next Date: {c.nextDate ? format(new Date(c.nextDate), "dd MMM yyyy") : "TBD"}
+                    Next date: {showDate(c.nextDate)}{c.lastDate ? ` · Last date: ${showDate(c.lastDate)}` : ""}
                   </span>
                 </div>
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-4 border-t border-border mt-auto">
+                {c.chamberPrivate ? (
+                  <button onClick={() => setPrivacyCase(c)} className="mr-auto flex min-h-[44px] items-center gap-2 rounded-lg px-2 text-sm font-semibold text-foreground hover:bg-primary/10">
+                    <LockKeyhole className="h-4 w-4 text-primary" /> {c.dateHelp ? "Private, date help on" : "Private"}
+                  </button>
+                ) : null}
                 <button
                   onClick={() => openEdit(c)}
                   className="p-2.5 text-muted-foreground hover:text-primary hover:bg-primary/10 rounded-lg transition-colors"
@@ -169,7 +215,7 @@ export function MyDiary() {
                 </button>
 
                 <button
-                  onClick={() => handleDelete(c.id)}
+                  onClick={() => handleDelete(c)}
                   disabled={isDeleting}
                   className="p-2.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg transition-colors"
                   title="Delete Case"
@@ -183,6 +229,7 @@ export function MyDiary() {
       )}
 
       <CaseDialog open={dialogOpen} onOpenChange={setDialogOpen} editingCase={editingCase} />
+      {privacyCase ? <CasePrivacyDialog caseId={String(privacyCase.id)} title={privacyCase.caseTitle} onClose={() => setPrivacyCase(null)} /> : null}
     </div>
   );
 }

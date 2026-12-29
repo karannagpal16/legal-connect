@@ -836,7 +836,7 @@ function createStrategyFeatures(deps) {
         sendJson(res, 200, { ok: true, updated: 0, mode: "demo" });
         return true;
       }
-      const cases = await db.query("SELECT * FROM cases ORDER BY updated_at DESC LIMIT 500");
+      const cases = await db.query("SELECT * FROM cases WHERE NOT chamber_private ORDER BY updated_at DESC LIMIT 500");
       let updated = 0;
       for (const row of cases.rows) {
         const matter = mapCase(row);

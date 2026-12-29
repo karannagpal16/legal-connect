@@ -67,6 +67,7 @@ const AdvocateTeam = lazyNamed(() => import("@/pages/advocate/AdvocateTeam"), "A
 const AdvocateChat = lazyNamed(() => import("@/pages/advocate/AdvocateChat"), "AdvocateChat");
 const AdvocateLawBot = lazyNamed(() => import("@/pages/advocate/AdvocateLawBot"), "AdvocateLawBot");
 const AdvocateJudges = lazyNamed(() => import("@/pages/advocate/AdvocateJudges"), "AdvocateJudges");
+const AdminDateHelp = lazyNamed(() => import("@/pages/admin/AdminDateHelp"), "AdminDateHelp");
 const ChamberVault = lazyNamed(() => import("@/pages/advocate/ChamberVault"), "ChamberVault");
 const BookProxy = lazyNamed(() => import("@/pages/proxy/AdvocateDesk"), "BookProxy");
 const MyBookings = lazyNamed(() => import("@/pages/proxy/AdvocateDesk"), "MyBookings");
@@ -175,6 +176,7 @@ function AdminPortal() {
             <Route path="/admin/identity-vault" component={IdentityVault} />
             <Route path="/admin/pending-updates"><AdminPendingUpdates /></Route>
             <Route path="/admin/cases" component={MyDiary} />
+            <Route path="/admin/date-help" component={AdminDateHelp} />
             <Route path="/admin/bookings" component={Bookings} />
             <Route path="/admin/missions" component={ProxyHub} />
             <Route path="/admin/revenue" component={RevenueTracker} />

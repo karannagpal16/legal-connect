@@ -39,6 +39,7 @@ import { AdvocateRevenue } from "@/pages/advocate/AdvocateRevenue";
 import { AdvocateTeam } from "@/pages/advocate/AdvocateTeam";
 import { AdvocateJudges } from "@/pages/advocate/AdvocateJudges";
 import { ChamberVault } from "@/pages/advocate/ChamberVault";
+import { AdminDateHelp } from "@/pages/admin/AdminDateHelp";
 import { AdminVerifications } from "@/pages/admin/AdminVerifications";
 import { InternDashboard } from "@/pages/intern/InternDashboard";
 import { InternQuestsPage } from "@/pages/intern/InternQuestsPage";
@@ -59,6 +60,7 @@ const pages: Array<[string, React.ComponentType]> = [
   ["/admin/users", Users],
   ["/admin/verifications", AdminVerifications],
   ["/admin/cases", MyDiary],
+  ["/admin/date-help", AdminDateHelp],
   ["/admin/bookings", Bookings],
   ["/admin/missions", ProxyHub],
   ["/admin/revenue", RevenueTracker],

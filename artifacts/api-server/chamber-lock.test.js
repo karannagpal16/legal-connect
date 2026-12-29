@@ -1,0 +1,222 @@
+/** Runs the real server against a real (in-memory) database and tries to read a private case as LC. */
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+const Module = require("node:module");
+
+for (const key of Object.keys(process.env)) if (/^(RAZORPAY|WEBHOOK|TWILIO|MSG91|WHATSAPP|RESEND|SENDGRID|S3|AWS|ANTHROPIC|LC_DESK|SMS_|CLOUDINARY)/.test(key)) delete process.env[key];
+for (const key of ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RESEND_API_KEY", "TWILIO_ACCOUNT_SID", "MSG91_AUTH_KEY", "WHATSAPP_ACCESS_TOKEN", "ANTHROPIC_API_KEY"]) process.env[key] = "";
+const PORT = 20000 + crypto.randomInt(20000);
+Object.assign(process.env, { NODE_ENV: "development", PORT: String(PORT), DATABASE_URL: "postgres://test@localhost/test", SESSION_SECRET: crypto.randomBytes(32).toString("hex"), PGPOOL_MAX: "1" });
+const { createPglitePool } = require("./scripts/pglite-pool");
+const pool = createPglitePool();
+const load = Module._load;
+Module._load = function patched(request, ...rest) {
+  return request === "pg" ? { Pool: function Pool() { return pool; } } : load.call(this, request, ...rest);
+};
+
+const TITLE = "ZQTITLE v State", NUMBER = "ZQNUM/77/2026", COURT = "ZQCOURT Saket", NOTES = "ZQNOTES secret", DIARY = "ZQDIARY client admits", TASK = "ZQTASK draft reply";
+const SECRETS = /ZQ(TITLE|NUM|COURT|NOTES|DIARY|TASK|STAGE)/;
+const users = {};
+const password = crypto.randomBytes(12).toString("base64url");
+const sql = async (text, params) => (await pool.query(text, params)).rows;
+
+async function call(who, method, url, body) {
+  const response = await fetch(`http://127.0.0.1:${PORT}${url}`, {
+    method, headers: { "Content-Type": "application/json", ...(who ? { Authorization: `Bearer ${users[who].token}` } : {}) }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(15000),
+  });
+  const text = await response.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch { /* not JSON */ }
+  return { status: response.status, text, data };
+}
+async function ok(who, method, url, body) {
+  const result = await call(who, method, url, body);
+  assert.ok(result.status < 300, `${who} ${method} ${url}: ${result.status} ${result.text.slice(0, 200)}`);
+  return result.data;
+}
+const soon = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+
+/** Every plain GET address the server knows, read from its own source, so new list pages are covered too. */
+function listAddresses() {
+  const found = new Set();
+  for (const file of fs.readdirSync(__dirname).filter((name) => name.endsWith(".js") && !name.endsWith(".test.js"))) {
+    for (const match of fs.readFileSync(path.join(__dirname, file), "utf8").matchAll(/path(?:name)? === ['"](\/api\/[^'"]+)['"]/g)) found.add(match[1]);
+  }
+  return [...found].filter((url) => !/logout/.test(url));
+}
+async function sweep(who) {
+  for (const url of listAddresses()) {
+    const result = await call(who, "GET", url);
+    assert.ok(!SECRETS.test(result.text), `${who} can see a private case at ${url}: ${result.text.match(SECRETS)}`);
+  }
+}
+
+let id, chamberId;
+test.before(async () => {
+  require("./server");
+  for (let i = 0; ; i += 1) {
+    if (await fetch(`http://127.0.0.1:${PORT}/api/proxy-desk/config`).then((r) => r.ok).catch(() => false)) break;
+    assert.ok(i < 120, "server did not start");
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = `scrypt:${salt}:${crypto.scryptSync(password, salt, 64).toString("hex")}`;
+  for (const [key, role] of [["admin", "admin"], ["owner", "advocate"], ["junior", "advocate"], ["stranger", "advocate"], ["client", "client"]]) {
+    const [user] = await sql("INSERT INTO users (name, email, role, role_id, password_hash, email_verified_at) VALUES ($1, $2, $3, (SELECT id FROM roles WHERE name = $3), $4, now()) RETURNING id", [key, `${key}@lock.test`, role, hash]);
+    users[key] = { id: user.id };
+    if (role === "advocate") await sql("INSERT INTO profile_advocates (user_id, display_name, verification_status) VALUES ($1, $2, 'approved')", [user.id, key]);
+    users[key].token = (await ok(null, "POST", "/api/auth/strict/login", { email: `${key}@lock.test`, password, role })).token;
+  }
+  const saved = await ok("owner", "POST", "/api/cases", { caseTitle: TITLE, caseNumber: NUMBER, courtName: COURT, notes: NOTES, nextDate: soon(5) });
+  id = saved.id;
+  [{ id: chamberId }] = await sql("INSERT INTO chambers (owner_id, name) VALUES ($1, 'Owner chamber') ON CONFLICT (owner_id) DO UPDATE SET updated_at = now() RETURNING id", [users.owner.id]);
+  await ok("owner", "POST", `/api/cases/${id}/updates`, { message: DIARY });
+  await ok("owner", "POST", "/api/case-updates", { caseId: id, message: `${DIARY} two` });
+  await ok("owner", "PATCH", `/api/workspaces/advocate/cases/${id}/status`, { stage: "ZQSTAGE evidence" });
+  await ok("owner", "PUT", `/api/cases/${id}`, { nextDate: soon(6), judgeName: "A Judge", status: "Pending" });
+  await ok("owner", "POST", `/api/chamber/today/hearings/${id}/assign`, { hearingDate: soon(6), assignedTo: users.owner.id });
+});
+test.after(() => setTimeout(() => process.exit(process.exitCode || 0), 50));
+
+const casePaths = (key) => [
+  ["GET", `/api/cases/${key}`], ["PUT", `/api/cases/${key}`, { title: "x" }], ["DELETE", `/api/cases/${key}`], ["GET", `/api/cases/${key}/health`], ["GET", `/api/cases/${key}/updates`],
+  ["POST", `/api/cases/${key}/updates`, { message: "a long enough message", publishImmediately: true }], ["GET", `/api/cases/${key}/communications`], ["POST", `/api/cases/${key}/communications`, { summary: "hello" }],
+  ["POST", `/api/cases/${key}/complete`, {}], ["POST", `/api/cases/${key}/documents`, {}], ["GET", `/api/cases/${key}/documents/${crypto.randomUUID()}`], ["GET", `/api/cases/${key}/privacy`], ["PUT", `/api/cases/${key}/privacy`, { dateHelp: true, support: true }],
+  ["POST", `/api/admin/cases/${key}/assign`, { advocateId: users.stranger.id }], ["POST", `/api/admin/cases/${key}/lc-message`, { message: "a long enough message" }], ["POST", "/api/case-updates", { caseId: key, message: "hello there" }],
+  ["POST", "/api/chamber/tasks", { caseId: key, title: "peek" }], ["POST", `/api/chamber/today/hearings/${key}/assign`, { hearingDate: soon(6), assignedTo: users.stranger.id }], ["POST", "/api/reminders/ndoh/schedule", { caseId: key, nextDate: soon(6) }],
+];
+
+test("LC is refused on every address that names a private case", async () => {
+  for (const key of [id, id.toUpperCase(), id.replace(/-/g, "")]) {
+    for (const [method, url, body] of casePaths(key)) {
+      const result = await call("admin", method, url, body);
+      assert.equal(result.status, 403, `${method} ${url} gave ${result.status} ${result.text.slice(0, 120)}`);
+      assert.ok(!SECRETS.test(result.text), url);
+    }
+  }
+  assert.equal((await call("admin", "PUT", `/api/admin/date-help/${id}`, { nextDate: soon(9) })).status, 403);
+  assert.equal((await call("admin", "GET", `/api/admin/support-view/${id}`)).status, 403);
+  const [note] = await sql("SELECT id FROM case_updates WHERE case_id = $1 LIMIT 1", [id]);
+  for (const url of [`/api/admin/pending-updates/${note.id}/approve`, `/api/admin/updates/${note.id}/approve`]) assert.equal((await call("admin", "POST", url, {})).status, 403);
+});
+
+test("no list, count, alert, log or live feed shows LC a private case", async () => {
+  assert.ok(listAddresses().length > 60);
+  await sweep("admin");
+  await sweep("stranger");
+  await sweep("client");
+  assert.equal((await sql("SELECT 1 FROM notifications WHERE user_id = $1 AND (message ~ 'ZQ' OR payload->>'caseId' = $2)", [users.admin.id, id])).length, 0);
+  assert.equal((await sql("SELECT 1 FROM platform_events WHERE targets->>'caseId' = $1", [id])).length, 0);
+  assert.equal((await sql("SELECT 1 FROM audit_logs WHERE target_id = $1", [id])).length, 0);
+  assert.equal((await sql("SELECT 1 FROM case_updates WHERE case_id = $1 AND status <> 'chamber_only'", [id])).length, 0);
+});
+
+test("another advocate and a client cannot tell the case exists", async () => {
+  for (const who of ["stranger", "client"]) {
+    for (const [method, url, body] of casePaths(id)) {
+      const result = await call(who, method, url, body);
+      assert.ok([403, 404].includes(result.status), `${who} ${method} ${url} gave ${result.status}`);
+      assert.ok(!SECRETS.test(result.text), url);
+    }
+  }
+});
+
+test("the advocate has everything, with no LC review", async () => {
+  const mine = (await ok("owner", "GET", "/api/cases")).find((item) => item.id === id);
+  assert.equal(mine.chamberPrivate, true);
+  assert.equal(mine.status, "Pending");
+  assert.equal(mine.nextDate, soon(6));
+  const notes = (await ok("owner", "GET", `/api/cases/${id}/updates`)).updates;
+  assert.ok(notes.some((item) => item.message === DIARY));
+  assert.ok((await ok("owner", "GET", "/api/workspaces/advocate")).cases.some((item) => item.id === id));
+  assert.ok((await ok("owner", "GET", `/api/chamber/today?date=${soon(6)}`)).hearings.some((item) => item.matterId === id));
+  const copy = await call("owner", "GET", "/api/my-chamber/export");
+  for (const text of [TITLE, NUMBER, COURT, NOTES, DIARY]) assert.ok(copy.text.includes(text), text);
+});
+
+test("a junior sees only what they are given, and nothing after leaving", async () => {
+  await sql("INSERT INTO chamber_members (chamber_id, user_id, display_name, member_role, status) VALUES ($1, $2, 'junior', 'associate', 'active')", [chamberId, users.junior.id]);
+  await sweep("junior");
+  assert.equal((await call("junior", "GET", `/api/cases/${id}`)).status, 404);
+  assert.equal((await ok("junior", "GET", `/api/chamber/today?date=${soon(6)}`)).hearings.length, 0);
+
+  // Today shows one chamber, and an advocate's own comes first. Merging the two is a later step.
+  await sql("DELETE FROM chambers WHERE owner_id = $1", [users.junior.id]);
+  await ok("owner", "POST", `/api/chamber/today/hearings/${id}/assign`, { hearingDate: soon(6), assignedTo: users.junior.id });
+  assert.equal((await ok("junior", "GET", `/api/chamber/today?date=${soon(6)}`)).hearings.length, 1);
+  await ok("junior", "POST", `/api/chamber/today/hearings/${id}/accept`, { hearingDate: soon(6) });
+  assert.equal((await call("junior", "GET", `/api/cases/${id}/updates`)).status, 403, "one hearing does not open the whole file");
+  assert.equal((await call("junior", "DELETE", `/api/cases/${id}`)).status, 403);
+
+  await sql("UPDATE chamber_members SET status = 'removed' WHERE user_id = $1", [users.junior.id]);
+  assert.equal((await call("junior", "POST", `/api/chamber/today/hearings/${id}/accept`, { hearingDate: soon(6) })).status, 404);
+});
+
+test("date help shows LC only the title, number, court and dates, and is recorded", async () => {
+  await ok("owner", "PUT", `/api/cases/${id}/privacy`, { dateHelp: true });
+  const { cases } = await ok("admin", "GET", "/api/admin/date-help");
+  assert.deepEqual(Object.keys(cases[0]).sort(), ["caseNumber", "court", "id", "lastDate", "nextDate", "title"]);
+  for (const [method, url, body] of casePaths(id)) assert.equal((await call("admin", method, url, body)).status, 403, `${method} ${url}`);
+  assert.equal((await call("admin", "PUT", `/api/admin/date-help/${id}`, { nextDate: "2027-02-31" })).status, 400);
+  assert.equal((await call("admin", "PUT", `/api/admin/date-help/${id}`, { lastDate: soon(9), nextDate: soon(6) })).status, 400);
+  await ok("admin", "PUT", `/api/admin/date-help/${id}`, { lastDate: soon(6), nextDate: soon(30), notes: "overwrite", title: "overwrite" });
+  const [row] = await sql("SELECT * FROM cases WHERE id = $1", [id]);
+  assert.deepEqual([row.title, row.notes, row.last_date, row.next_date], [TITLE, NOTES, soon(6), soon(30)]);
+  assert.equal((await ok("owner", "GET", "/api/cases")).find((item) => item.id === id).nextDate, soon(30), "the advocate sees the new date");
+  const { record } = await ok("owner", "GET", `/api/cases/${id}/privacy`);
+  assert.ok(record.some((item) => item.lc && item.detail.includes(soon(30))));
+  assert.equal((await sql("SELECT 1 FROM notifications WHERE user_id = $1 AND event_type = 'chamber_dates_updated'", [users.owner.id])).length, 1);
+  await ok("owner", "PUT", `/api/cases/${id}/privacy`, { dateHelp: false });
+  assert.equal((await ok("admin", "GET", "/api/admin/date-help")).cases.length, 0);
+  assert.equal((await call("admin", "PUT", `/api/admin/date-help/${id}`, { nextDate: soon(40) })).status, 403);
+  await sweep("admin");
+});
+
+test("support access is opened only by the advocate, recorded, and ends by itself", async () => {
+  assert.equal((await call("admin", "GET", `/api/admin/support-view/${id}`)).status, 403);
+  await ok("owner", "PUT", `/api/cases/${id}/privacy`, { support: true });
+  assert.ok((await ok("admin", "GET", `/api/admin/support-view/${id}`)).updates.some((item) => item.message === DIARY));
+  assert.equal((await call("admin", "PUT", `/api/cases/${id}`, { title: "x" })).status, 403, "support is for reading only");
+  const { record } = await ok("owner", "GET", `/api/cases/${id}/privacy`);
+  assert.equal(record.filter((item) => item.action === "lc_opened").length, 1);
+  await sql("UPDATE cases SET lc_support_until = now() - interval '1 second' WHERE id = $1", [id]);
+  assert.equal((await call("admin", "GET", `/api/admin/support-view/${id}`)).status, 403);
+  await sweep("admin");
+});
+
+test("LC cannot take over the advocate's sign-in to get at the case", async () => {
+  for (const key of [users.owner.id, users.owner.id.replace(/-/g, "")]) {
+    assert.equal((await call("admin", "PUT", `/api/users/${key}`, { email: "lc@lock.test" })).status, 409);
+    assert.equal((await call("admin", "PUT", `/api/users/${key}`, { phone: "9999999999" })).status, 409);
+  }
+  await ok("admin", "PUT", `/api/users/${users.owner.id}`, { name: "Owner Renamed", email: "owner@lock.test" });
+});
+
+test("cases LC runs itself still work as before", async () => {
+  const [lcCase] = await sql("INSERT INTO cases (user_id, title, court, case_number, status, payload) VALUES ($1, 'Client matter', 'Saket', 'C/1', 'Active', '{}') RETURNING id", [users.client.id]);
+  assert.ok((await ok("admin", "GET", "/api/cases")).some((item) => item.id === lcCase.id));
+  await ok("admin", "GET", `/api/cases/${lcCase.id}`);
+  await ok("admin", "POST", `/api/admin/cases/${lcCase.id}/assign`, { advocateId: users.stranger.id });
+  await ok("stranger", "POST", `/api/cases/${lcCase.id}/updates`, { message: "Heard and adjourned today." });
+  assert.equal((await ok("admin", "GET", "/api/admin/pending-updates")).pendingUpdates.length, 1);
+});
+
+test("restarting makes older cases private without touching LC's own", async () => {
+  const { ensureChamberLockSchema } = require("./chamber-lock");
+  const [old] = await sql("INSERT INTO cases (user_id, title, payload) VALUES ($1, 'Old own case', '{}') RETURNING id", [users.owner.id]);
+  const [booked] = await sql("INSERT INTO cases (user_id, title, payload) VALUES ($1, 'Booked', '{\"bookingId\":\"b1\"}') RETURNING id", [users.owner.id]);
+  await ensureChamberLockSchema((text, params) => pool.query(text, params));
+  const flag = async (key) => (await sql("SELECT chamber_private FROM cases WHERE id = $1", [key]))[0].chamber_private;
+  assert.deepEqual([await flag(old.id), await flag(booked.id)], [true, false]);
+});
+
+test("the advocate can delete a case and nothing is left behind", async () => {
+  await ok("owner", "DELETE", `/api/cases/${id}`);
+  for (const [table, column] of [["cases", "id"], ["case_updates", "case_id"], ["case_hearing_assignments", "case_id"], ["chamber_tasks", "case_id"], ["chamber_access_log", "case_id"], ["reminder_jobs", "case_id"]]) {
+    assert.equal((await sql(`SELECT 1 FROM ${table} WHERE ${column}::text = $1`, [id])).length, 0, table);
+  }
+  assert.equal((await sql("SELECT 1 FROM notifications WHERE message ~ 'ZQ'")).length, 0);
+});

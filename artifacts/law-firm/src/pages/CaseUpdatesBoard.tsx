@@ -10,6 +10,7 @@ interface CaseRow {
   caseTitle?: string;
   caseNumber?: string;
   status?: string;
+  chamberPrivate?: boolean;
 }
 
 interface CaseUpdate {
@@ -51,6 +52,8 @@ export function CaseUpdatesBoard() {
   });
 
   const selectedCaseId = caseId || casesQuery.data?.[0]?.id || "";
+
+  const isPrivate = Boolean(casesQuery.data?.find((item) => item.id === selectedCaseId)?.chamberPrivate);
 
   const updatesQuery = useQuery({
     queryKey: ["case-updates", selectedCaseId],
@@ -106,10 +109,12 @@ export function CaseUpdatesBoard() {
     <div className="lc-workspace-page">
       <section className="lc-vault-heading">
         <div>
-          <span className="lc-kicker">LC-SUPERVISED THREAD</span>
-          <h2>{isAdvocate ? "Post case updates" : "Case updates"}</h2>
+          <span className="lc-kicker">{isPrivate ? "PRIVATE CASE DIARY" : "LC-SUPERVISED THREAD"}</span>
+          <h2>{isPrivate ? "Case diary" : isAdvocate ? "Post case updates" : "Case updates"}</h2>
           <p>
-            {isAdvocate
+            {isPrivate
+              ? "Notes here stay in your chamber. Legal Connect does not see or review them."
+              : isAdvocate
               ? "Updates go to Legal Connect review before the client can see them."
               : "Approved counsel updates appear here. Your replies are also reviewed by Legal Connect."}
           </p>
@@ -143,12 +148,12 @@ export function CaseUpdatesBoard() {
             value={message}
             onChange={(event) => setMessage(event.target.value)}
             rows={4}
-            placeholder="Hearing note, next step, or document request for LC review..."
+            placeholder={isPrivate ? "What happened, and what to do next" : "Hearing note, next step, or document request for LC review..."}
             style={{ padding: "0.85rem", borderRadius: 12, border: "1px solid var(--border, #d0d5dd)" }}
             required
           />
           <button className="lc-button lc-button-primary" disabled={postUpdate.isPending || !selectedCaseId} style={{ width: "fit-content" }}>
-            {postUpdate.isPending ? <Loader2 className="lc-spin" /> : <Send />} Submit for LC review
+            {postUpdate.isPending ? <Loader2 className="lc-spin" /> : <Send />} {isPrivate ? "Save note" : "Submit for LC review"}
           </button>
         </form>
       ) : null}
@@ -164,7 +169,9 @@ export function CaseUpdatesBoard() {
         {(updatesQuery.data?.updates || []).map((update) => (
           <article key={update.id} style={{ padding: "1rem", border: "1px solid var(--border, #e5e7eb)", borderRadius: 12 }}>
             <p style={{ fontSize: 12, opacity: 0.7 }}>
-              {update.author_role || "counsel"} · {update.status || "pending"} · {update.update_type || "progress"}
+              {update.status === "chamber_only"
+                ? update.created_at && new Date(update.created_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })
+                : `${update.author_role || "counsel"} · ${update.status || "pending"} · ${update.update_type || "progress"}`}
             </p>
             <p style={{ whiteSpace: "pre-wrap", margin: "0.5rem 0" }}>{update.message}</p>
             {update.return_reason ? <p style={{ color: "#b42318" }}>Returned: {update.return_reason}</p> : null}
@@ -202,7 +209,7 @@ export function CaseUpdatesBoard() {
           </article>
         ))}
         {!updatesQuery.isLoading && !(updatesQuery.data?.updates || []).length ? (
-          <p className="text-muted-foreground">No supervised updates on this matter yet.</p>
+          <p className="text-muted-foreground">{isPrivate ? "No notes yet." : "No supervised updates on this matter yet."}</p>
         ) : null}
       </div>
     </div>

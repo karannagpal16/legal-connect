@@ -14,6 +14,7 @@ const { isWorkHoldActive } = require("./work-hold");
 const { createSettlementLedger } = require("./settlement-ledger");
 const { quoteProduct } = require("./products");
 const { createSupervision } = require("./supervision");
+const { createChamberLock } = require("./chamber-lock");
 const { answerWithClaude } = require("./claude-answer");
 const {
   canPostProxyMission,
@@ -1529,6 +1530,12 @@ function mapCase(row) {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...(row.payload || {}),
+    // The payload keeps what was first typed; hearings and date help change only the columns.
+    nextDate: row.next_date,
+    status: row.status,
+    lastDate: row.last_date || null,
+    chamberPrivate: Boolean(row.chamber_private),
+    dateHelp: Boolean(row.lc_date_help),
   });
 }
 
@@ -1735,6 +1742,7 @@ async function ensurePaidBookingCase(bookingId) {
 
 async function canAccessStoredCase(authUser, caseRow) {
   if (!authUser || !caseRow) return false;
+  if (caseRow.chamber_private) return ["owner", "counsel"].includes(await chamberLock.partyRole(authUser, caseRow));
   if (canSeeAll(authUser)) return true;
   const databaseUserId = await resolveDatabaseUserId(authUser);
   if (!databaseUserId) return false;
@@ -2320,6 +2328,12 @@ async function writeAuditLog(actor, action, targetType, targetId, message, paylo
     payload,
     createdAt: new Date().toISOString(),
   };
+  // What happens in a private case goes to the advocate's own record, not to LC's log or live feed.
+  const auditCaseId = targetType === "case" ? targetId : payload?.caseId;
+  if (auditCaseId && (await chamberLock.isPrivate(auditCaseId))) {
+    if (targetType === "case") await chamberLock.record(auditCaseId, actor, action, message).catch((error) => console.warn("chamber record failed:", error?.message || error));
+    return audit;
+  }
   if (db.dbAvailable) {
     try {
       await db.query(
@@ -2555,7 +2569,7 @@ async function notify({
   priority = "normal",
 } = {}) {
   const channelLog = { inApp: [], email: [], sms: [] };
-  const list = (recipients || []).map(normalizeRecipient).filter(Boolean);
+  const { list, isPrivate } = await chamberLock.allowedRecipients((recipients || []).map(normalizeRecipient).filter(Boolean), payload?.caseId);
   if (!list.length) return channelLog;
   const finalCtaUrl = ctaUrl || portalUrl("/");
   const actionMeta = inferNotificationAction(eventType, payload, finalCtaUrl);
@@ -2650,6 +2664,7 @@ async function notify({
   }
 
   await Promise.allSettled(jobs);
+  if (isPrivate) return channelLog;
   try {
     await platformEvents.emitFromNotify({
       eventType,
@@ -3340,6 +3355,29 @@ const supervision = createSupervision({
   isMasterTestUser: (user) => isMasterTestUser(user),
 });
 
+const chamberLock = createChamberLock({
+  db,
+  sendJson: (...args) => sendJson(...args),
+  readBody: (req) => readBody(req),
+  getAuthUser: (req) => getAuthUser(req),
+  canSeeAll: (user) => canSeeAll(user),
+  canAccessStoredCase: (...args) => canAccessStoredCase(...args),
+  resolveDatabaseUserId: (user) => resolveDatabaseUserId(user),
+  isUuid: (value) => isUuid(value),
+  notify: (...args) => notify(...args),
+  resolveRecipients: (...args) => resolveRecipients(...args),
+  resolveAdminRecipients: () => resolveAdminRecipients(),
+  portalUrl: (...args) => portalUrl(...args),
+  presentCase: (row) => enrichWorkspaceCase(mapCase(row)),
+  scheduleReminders: (...args) => strategyFeatures.scheduleNdohRemindersForCase(...args),
+  deleteStoredFile: async ({ storage_key: key, provider }) => {
+    if (provider !== "s3") return false;
+    const url = presignS3Url({ method: "DELETE", bucket: config.s3Bucket, region: config.s3Region, key, accessKeyId: config.s3AccessKeyId, secretAccessKey: config.s3SecretAccessKey, sessionToken: config.s3SessionToken, expiresSeconds: 120 });
+    const response = await fetch(url, { method: "DELETE", signal: AbortSignal.timeout(10000) });
+    return response.ok || response.status === 404;
+  },
+});
+
 const masterBlueprint = createMasterBlueprint({
   db,
   config,
@@ -3591,6 +3629,10 @@ const server = http.createServer(async (req, res) => {
         ok: false,
         error: 'Send {"confirm":"RESET_OPERATIONAL_DATA"} to wipe operational data.',
       });
+      return;
+    }
+    if (config.nodeEnv === "production" && db.dbAvailable && (await db.query("SELECT 1 FROM cases WHERE chamber_private LIMIT 1")).rows[0]) {
+      sendJson(res, 409, { ok: false, error: "Advocates keep private cases here, so the data cannot be wiped." });
       return;
     }
     const keepEmail = String(body.keepEmail || authUser.email || "karannagpal16@gmail.com").trim().toLowerCase();
@@ -4470,7 +4512,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     const [cases, bookings, tasks, advocates, pendingUpdates, pendingReplies] = await Promise.all([
-      db.query("SELECT * FROM cases ORDER BY updated_at DESC NULLS LAST, created_at DESC LIMIT 80"),
+      db.query("SELECT * FROM cases WHERE NOT chamber_private ORDER BY updated_at DESC NULLS LAST, created_at DESC LIMIT 80"),
       db.query("SELECT * FROM bookings ORDER BY created_at DESC LIMIT 80"),
       db.query("SELECT * FROM tasks ORDER BY created_at DESC LIMIT 80"),
       db.query(`
@@ -5672,7 +5714,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (db.dbAvailable) {
       const [cases, tasks, users, bookings] = await Promise.all([
-        db.query("SELECT * FROM cases"),
+        db.query("SELECT * FROM cases WHERE NOT chamber_private"),
         db.query("SELECT * FROM tasks"),
         db.query("SELECT id, name, role FROM users"),
         db.query("SELECT * FROM bookings"),
@@ -5801,7 +5843,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const result = canSeeAll(authUser)
-        ? await db.query("SELECT * FROM cases ORDER BY created_at DESC")
+        ? await db.query("SELECT * FROM cases WHERE NOT chamber_private OR user_id::text = $1 ORDER BY created_at DESC", [String(databaseUserId || "")])
         : await db.query(
             "SELECT * FROM cases WHERE user_id::text = $1 OR COALESCE(payload->>'assignedTo', '') = $1 ORDER BY created_at DESC",
             [String(databaseUserId)],
@@ -5857,7 +5899,7 @@ const server = http.createServer(async (req, res) => {
       userId: userIdForWrite(body, authUser),
       title: body.title || body.caseTitle || `${court} | ${caseNumber}`,
       status: body.status || "Active",
-      nextDate: body.nextDate || "Sync pending",
+      nextDate: body.nextDate || (authUser.role === "advocate" ? null : "Sync pending"),
       court,
       courtType: body.courtType || "district",
       stateCode: body.stateCode,
@@ -5875,8 +5917,8 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const result = await db.query(
-        `INSERT INTO cases (user_id, title, court, case_number, cnr, next_date, status, notes, payload)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        `INSERT INTO cases (user_id, title, court, case_number, cnr, next_date, status, notes, payload, chamber_private)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          RETURNING *`,
         [
           databaseUserId,
@@ -5888,6 +5930,8 @@ const server = http.createServer(async (req, res) => {
           trackedCase.status,
           body.notes || null,
           JSON.stringify({ ...stripCaseLinkFields(body, canSeeAll(authUser)), user_id: databaseUserId, role: userRole(authUser), stateCode: body.stateCode, courtType: trackedCase.courtType, reminder: trackedCase.reminder, stage: trackedCase.stage }),
+          // A case an advocate adds belongs to their chamber: LC cannot open it.
+          authUser.role === "advocate",
         ],
       );
       {
@@ -5897,7 +5941,7 @@ const server = http.createServer(async (req, res) => {
         await notify({
           eventType: "case_added",
           title: "Case added",
-          message: `${saved.caseTitle || saved.title || "A matter"} was added to Legal Connect.`,
+          message: saved.chamberPrivate ? `${saved.caseTitle || "A case"} was added to your private chamber.` : `${saved.caseTitle || saved.title || "A matter"} was added to Legal Connect.`,
           recipients: [...selfRecipients, ...admins],
           payload: { caseId: saved.id },
           sendEmail: true,
@@ -6054,7 +6098,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const databaseUserId = await resolveDatabaseUserId(authUser);
-      if (!canSeeAll(authUser) && mapped.userId !== databaseUserId && mapped.assignedTo !== databaseUserId) {
+      if (!(canSeeAll(authUser) && !result.rows[0].chamber_private) && result.rows[0].user_id !== databaseUserId && mapped.assignedTo !== databaseUserId) {
         sendJson(res, 403, { error: "Forbidden" });
         return;
       }
@@ -6102,11 +6146,13 @@ const server = http.createServer(async (req, res) => {
         ? await db.query("SELECT 1 FROM case_assignments WHERE case_id = $1 AND advocate_id = $2 AND status = 'active' LIMIT 1", [id, databaseUserId]).catch(() => ({ rows: [] }))
         : { rows: [] };
       const isCaseCounsel = Boolean(assignedRow.rows[0]) || (current.assignedTo && current.assignedTo === databaseUserId);
-      if (!canSeeAll(authUser) && current.userId !== databaseUserId && !isCaseCounsel) {
+      const isPrivateCase = Boolean(existing.rows[0].chamber_private);
+      if (!(canSeeAll(authUser) && !isPrivateCase) && existing.rows[0].user_id !== databaseUserId && !isCaseCounsel) {
         sendJson(res, 403, { error: "Forbidden" });
         return;
       }
-      const isAdminActor = canSeeAll(authUser);
+      // In their own chamber the advocate has every field; nobody at LC has any.
+      const isAdminActor = isPrivateCase ? existing.rows[0].user_id === databaseUserId : canSeeAll(authUser);
       const isAssignedCounsel = !isAdminActor && isCaseCounsel;
       if (req.method === "DELETE") {
         // Matters carry the client's history, counsel's work and LC's audit trail: only LC Admin may delete.
@@ -6124,7 +6170,7 @@ const server = http.createServer(async (req, res) => {
       // Who may edit what. Stage/status changes by counsel go through the LC-reviewed stage route.
       const CLIENT_FIELDS = ["title", "caseTitle", "notes"];
       const COUNSEL_FIELDS = ["title", "caseTitle", "notes", "court", "courtName", "caseNumber", "caseNo", "case_number", "nextDate", "hearingTime", "time", "room", "roomNo", "itemNumber", "hearingPurpose", "purpose"];
-      const ADMIN_FIELDS = [...COUNSEL_FIELDS, "status"];
+      const ADMIN_FIELDS = [...COUNSEL_FIELDS, "status", ...(isPrivateCase ? ["courtRoomNo", "judgeName"] : [])];
       const allowedCaseFields = isAdminActor ? ADMIN_FIELDS : isAssignedCounsel ? COUNSEL_FIELDS : CLIENT_FIELDS;
       const body = {};
       for (const key of allowedCaseFields) {
@@ -6363,7 +6409,9 @@ const server = http.createServer(async (req, res) => {
         "SELECT * FROM notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50",
         [authUser.id],
       );
-      sendJson(res, 200, result.rows.map(mapNotification));
+      // Alerts LC received before the lock existed can still name a private case.
+      const visible = canSeeAll(authUser) ? await chamberLock.withoutPrivate(result.rows, (row) => row.payload?.caseId) : result.rows;
+      sendJson(res, 200, visible.map(mapNotification));
       return;
     }
     sendJson(
@@ -6414,7 +6462,8 @@ const server = http.createServer(async (req, res) => {
            LIMIT $2`,
           [authUser.id, limit],
         );
-      sendJson(res, 200, result.rows.map(mapReceipt));
+      const visible = canSeeAll(authUser) ? await chamberLock.withoutPrivate(result.rows, (row) => row.payload?.caseId) : result.rows;
+      sendJson(res, 200, visible.map(mapReceipt));
       return;
     }
     const receipts = canSeeAll(authUser)
@@ -6432,17 +6481,19 @@ const server = http.createServer(async (req, res) => {
     }
     const body = await readBody(req);
     const caseId = body.caseId || body.case_id || null;
+    let isPrivateCase = false;
     if (db.dbAvailable && caseId && isUuid(String(caseId))) {
       const matter = await db.query("SELECT * FROM cases WHERE id = $1 LIMIT 1", [caseId]);
       if (!matter.rows[0] || !(await canAccessStoredCase(authUser, matter.rows[0]))) {
         sendJson(res, matter.rows[0] ? 403 : 404, { ok: false, error: matter.rows[0] ? "Forbidden" : "Case not found." });
         return;
       }
+      isPrivateCase = Boolean(matter.rows[0].chamber_private);
     }
     const message = body.message || body.decision || "Case diary decision saved.";
     if (db.dbAvailable) {
       // Supervised pipeline: never publish client-visible updates without LC review.
-      const status = canSeeAll(authUser) && body.publishImmediately ? "approved" : "pending_lc_review";
+      const status = isPrivateCase ? "chamber_only" : canSeeAll(authUser) && body.publishImmediately ? "approved" : "pending_lc_review";
       const result = await db.query(
         `INSERT INTO case_updates (case_id, update_type, message, payload, status, author_id, author_role, reviewed_by, reviewed_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -6464,8 +6515,8 @@ const server = http.createServer(async (req, res) => {
         if (bookingId) await supervisedPipeline.syncBookingPipelineStage(bookingId, "advocate_update_pending");
         await supervisedPipeline.syncCasePipelineStage(caseId, "advocate_update_pending");
       }
-      await createNotification("clash_warning", "Calendar decision saved", message, { caseUpdateId: result.rows[0].id }, authUser.id);
-      await createReceipt({
+      await createNotification("clash_warning", "Calendar decision saved", message, { caseUpdateId: result.rows[0].id, caseId }, authUser.id);
+      if (!isPrivateCase) await createReceipt({
         userId: authUser.id,
         actor: authUser,
         receiptType: "case_update",
@@ -6511,8 +6562,9 @@ const server = http.createServer(async (req, res) => {
         db.query("SELECT role, count(*)::int AS count FROM users GROUP BY role"),
         db.query("SELECT payment_status, count(*)::int AS count FROM bookings GROUP BY payment_status"),
         db.query("SELECT status, escrow_status, count(*)::int AS count FROM tasks GROUP BY status, escrow_status"),
-        db.query("SELECT id, title, court, next_date, status FROM cases ORDER BY created_at DESC LIMIT 8"),
-        db.query("SELECT question, created_at FROM lawbot_chats ORDER BY created_at DESC LIMIT 8"),
+        db.query("SELECT id, title, court, next_date, status FROM cases WHERE NOT chamber_private ORDER BY created_at DESC LIMIT 8"),
+        // An advocate's question can carry client facts, so LC only sees that one was asked.
+        db.query("SELECT CASE WHEN u.role = 'advocate' THEN 'Private question' ELSE l.question END AS question, l.created_at FROM lawbot_chats l LEFT JOIN users u ON u.id::text = l.user_id::text ORDER BY l.created_at DESC LIMIT 8"),
         db.query("SELECT service_type, urgency, status, created_at FROM sos_requests ORDER BY created_at DESC LIMIT 8"),
         db.query("SELECT id, service_type, amount, payment_status, work_hold_status, razorpay_order_id, razorpay_payment_id, failure_reason, verified_at, created_at FROM bookings ORDER BY created_at DESC LIMIT 8"),
       ]);
@@ -6796,7 +6848,8 @@ const server = http.createServer(async (req, res) => {
     if (!authUser) return;
     if (db.dbAvailable) {
       const result = await db.query("SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 80");
-      sendJson(res, 200, result.rows.map(mapAuditLog));
+      const visible = await chamberLock.withoutPrivate(result.rows, (row) => (row.target_type === "case" ? row.target_id : row.payload?.caseId));
+      sendJson(res, 200, visible.map(mapAuditLog));
       return;
     }
     sendJson(res, 200, demoStore.auditLogs.slice(0, 80));
@@ -8074,7 +8127,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const currentCase = mapCase(existing.rows[0]);
-      if (!canSeeAll(authUser) && currentCase.userId !== authUser.id) {
+      if (!(canSeeAll(authUser) && !existing.rows[0].chamber_private) && existing.rows[0].user_id !== authUser.id) {
         sendJson(res, 403, { error: "Forbidden" });
         return;
       }
@@ -9157,6 +9210,10 @@ const server = http.createServer(async (req, res) => {
       taskId: url.searchParams.get("taskId"),
       bookingId: url.searchParams.get("bookingId"),
     });
+    if (db.dbAvailable) {
+      feed.events = await chamberLock.withoutPrivate(feed.events, (event) => event.targets?.caseId);
+      feed.count = feed.events.length;
+    }
     sendJson(res, 200, feed);
     return;
   }
@@ -10821,7 +10878,7 @@ async function handleStrictJwtAuthRoute(req, res, url) {
       [userId],
     ));
     const casesResult = await runWorkspaceStep('matters', () => db.query(
-      "SELECT * FROM cases WHERE payload->>'assignedTo' = $1 OR id IN (SELECT case_id FROM case_assignments WHERE advocate_id::text = $1 AND status = 'active') ORDER BY updated_at DESC",
+      "SELECT * FROM cases WHERE (chamber_private AND user_id::text = $1) OR payload->>'assignedTo' = $1 OR id IN (SELECT case_id FROM case_assignments WHERE advocate_id::text = $1 AND status = 'active') ORDER BY updated_at DESC",
       [userId],
     ));
     const bookingsResult = await runWorkspaceStep('paid_intakes', () => db.query(
@@ -11000,8 +11057,11 @@ async function handleStrictJwtAuthRoute(req, res, url) {
             SELECT $3::uuid UNION SELECT cm.user_id FROM chamber_members cm WHERE cm.chamber_id = $1 AND cm.status = 'active' AND cm.user_id IS NOT NULL
           ))
           OR EXISTS (SELECT 1 FROM chamber_tasks ct WHERE ct.chamber_id = $1 AND ct.case_id = c.id)
+          OR (c.chamber_private AND c.user_id = $3)
         )
-      ORDER BY COALESCE(h.hearing_time, c.payload->>'hearingTime', c.payload->>'time') NULLS LAST, c.title`, [chamber.id, date, chamber.owner_id]);
+        AND (NOT c.chamber_private OR c.user_id = $4 OR h.assigned_to = $4
+          OR EXISTS (SELECT 1 FROM chamber_tasks mine WHERE mine.chamber_id = $1 AND mine.case_id = c.id AND mine.assigned_to = $4))
+      ORDER BY COALESCE(h.hearing_time, c.payload->>'hearingTime', c.payload->>'time') NULLS LAST, c.title`, [chamber.id, date, chamber.owner_id, userId]);
     const hearings = hearingsResult.rows.map((row) => {
       const payload = row.payload && typeof row.payload === 'object' ? row.payload : {};
       const hearingTime = row.hearing_time || payload.hearingTime || payload.time || null;
@@ -11066,6 +11126,7 @@ async function handleStrictJwtAuthRoute(req, res, url) {
             )
             OR EXISTS (SELECT 1 FROM chamber_tasks ct WHERE ct.chamber_id = $3 AND ct.case_id = c.id)
             OR EXISTS (SELECT 1 FROM case_hearing_assignments ha WHERE ha.chamber_id = $3 AND ha.case_id = c.id)
+            OR (c.chamber_private AND c.user_id = $4)
           )
         LIMIT 1`, [caseId, hearingDate, chamber.id, userId]);
       if (!matter.rows[0] || !eligible.rows[0]) { sendJson(res, 404, { ok: false, error: 'The selected eligible counsel or today’s matter was not found.' }); return true; }
@@ -11890,6 +11951,19 @@ server.on('request', async function strictRoleIsolatedRequest(req, res) {
         } catch (error) {
           console.error('supervision guard failed:', redactSecrets(error?.message || error));
           if (req.method !== 'GET') blocked = { status: 503, body: { ok: false, error: 'Safety checks are unavailable. Please retry shortly.' } };
+        }
+        if (blocked) {
+          sendJson(res, blocked.status, blocked.body);
+          return;
+        }
+        // Mera Chamber lock: a private case is closed to LC on every route. Always fails closed.
+        try {
+          blocked = await chamberLock.guard(req, url);
+          if (!blocked && (await chamberLock.handle(req, res, url))) return;
+        } catch (error) {
+          console.error('chamber lock failed:', redactSecrets(error?.message || error));
+          if (res.headersSent) return;
+          blocked = { status: 503, body: { ok: false, error: 'The confidentiality check is unavailable. Please retry shortly.' } };
         }
         if (blocked) {
           sendJson(res, blocked.status, blocked.body);

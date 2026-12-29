@@ -84,6 +84,7 @@ const fullNavigation: Record<AppRole, NavItem[]> = {
     { label: "LC review", href: "/admin/pending-updates", icon: MessageSquare },
     { label: "Users", href: "/admin/users", icon: Users },
     { label: "Cases", href: "/admin/cases", icon: FileSearch },
+    { label: "Date help", href: "/admin/date-help", icon: CalendarDays },
     { label: "Bookings", href: "/admin/bookings", icon: CalendarDays },
     ...proxyDesk.admin.map((item) => (item.exact ? { ...item, label: "Proxy Hub" } : { ...item, label: `Proxy ${item.label.toLowerCase()}` })),
     { label: "Earlier missions", href: "/admin/missions", icon: BriefcaseBusiness },
