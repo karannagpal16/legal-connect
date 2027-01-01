@@ -67,6 +67,8 @@ const AdvocateTeam = lazyNamed(() => import("@/pages/advocate/AdvocateTeam"), "A
 const AdvocateChat = lazyNamed(() => import("@/pages/advocate/AdvocateChat"), "AdvocateChat");
 const AdvocateLawBot = lazyNamed(() => import("@/pages/advocate/AdvocateLawBot"), "AdvocateLawBot");
 const AdvocateJudges = lazyNamed(() => import("@/pages/advocate/AdvocateJudges"), "AdvocateJudges");
+const Clients = lazyNamed(() => import("@/pages/advocate/Clients"), "Clients");
+const MyCase = lazyNamed(() => import("@/pages/MyCase"), "MyCase");
 const Invoices = lazyNamed(() => import("@/pages/advocate/Invoices"), "Invoices");
 const MyDay = lazyNamed(() => import("@/pages/advocate/MyDay"), "MyDay");
 const CasePage = lazyNamed(() => import("@/pages/advocate/CasePage"), "CasePage");
@@ -259,6 +261,7 @@ function AdvocatePortal() {
             {/* Team management lives in Chamber Vault; the old page called the admin-only user list (403). */}
             <Route path="/advocate/team"><Redirect to="/advocate/chamber" /></Route>
             <Route path="/advocate/chamber" component={ChamberVault} />
+            <Route path="/advocate/clients" component={Clients} />
             <Route path="/advocate/invoices" component={Invoices} />
             <Route path="/advocate/look" component={ChamberLook} />
             <Route path="/advocate/letterhead" component={Letterhead} />
@@ -329,6 +332,7 @@ function Router() {
       <Route path="/login" component={Login} />
       <Route path="/access-denied" component={AccessDeniedPage} />
       <Route path="/account-restricted" component={AccountRestrictedPage} />
+      {PROXY_ONLY ? null : <Route path="/my-case/:code" component={MyCase} />}
       <Route path="/app" component={WorkspaceRedirect} />
 
       {/* Legacy public / admin shortcuts */}

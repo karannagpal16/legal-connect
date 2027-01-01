@@ -2,6 +2,7 @@ import { useState, type ChangeEvent, type FormEvent, type ReactNode } from "reac
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowLeft, LockKeyhole } from "lucide-react";
 import { Link, useParams } from "wouter";
+import { ClientCard } from "@/components/chamber/ClientCard";
 import { HearingForm } from "@/components/chamber/HearingForm";
 import { CaseDialog } from "@/components/forms/CaseDialog";
 import { CasePrivacyDialog } from "@/components/forms/CasePrivacyDialog";
@@ -121,6 +122,8 @@ export function CasePage() {
             </li>
           ))}</ul>
         </Card>
+
+        {data.role === "owner" ? <ClientCard caseId={id} papers={data.papers} /> : null}
 
         <Card title="To do">
           <form className="flex flex-wrap items-end gap-3" onSubmit={(event: FormEvent) => { event.preventDefault(); addTask.mutate(); }}>

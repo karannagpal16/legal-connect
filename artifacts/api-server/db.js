@@ -2,6 +2,7 @@ const { ensureChamberLockSchema } = require("./chamber-lock");
 const { ensureChamberIdentitySchema } = require("./chamber-identity");
 const { ensureChamberWorkSchema } = require("./chamber-work");
 const { ensureChamberInvoiceSchema } = require("./chamber-invoices");
+const { ensureChamberClientSchema } = require("./chamber-clients");
 
 const connectionString = process.env.DATABASE_URL || process.env.DB_URL;
 const isProduction = process.env.NODE_ENV === "production";
@@ -958,6 +959,7 @@ async function initDb() {
     await ensureChamberIdentitySchema(query);
     await ensureChamberWorkSchema(query);
     await ensureChamberInvoiceSchema(query);
+    await ensureChamberClientSchema(query);
 
     await checkConnection();
     migrationStatus = "up_to_date";

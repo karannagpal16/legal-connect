@@ -26,7 +26,7 @@ const uuidOf = (value) => {
 };
 const dateOnly = (value) => (/^\d{4}-\d{2}-\d{2}/.test(String(value || "")) ? String(value).slice(0, 10) : null);
 
-function createChamberLock({ db, sendJson, readBody, getAuthUser, canSeeAll, canAccessStoredCase, resolveDatabaseUserId, isUuid, notify, resolveRecipients, resolveAdminRecipients, portalUrl, presentCase, listInvoices, deleteStoredFile }) {
+function createChamberLock({ db, sendJson, readBody, getAuthUser, canSeeAll, canAccessStoredCase, resolveDatabaseUserId, isUuid, notify, resolveRecipients, resolveAdminRecipients, portalUrl, presentCase, listInvoices, listClients, clientUpdates, deleteStoredFile }) {
   const rows = async (sql, params = []) => (await db.query(sql, params)).rows;
 
   async function loadCase(id) {
@@ -297,12 +297,16 @@ function createChamberLock({ db, sendJson, readBody, getAuthUser, canSeeAll, can
       await about("case_fees", "label, amount, status, due_date", "created_at"),
       await about("chamber_access_log", "created_at, actor_name, actor_side, detail", "created_at"),
     ];
+    const clients = await listClients(userId);
+    const updates = await clientUpdates(ids);
     const show = (value) => escapeHtml(value instanceof Date ? value.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }) : value ?? "");
     const table = (title, list, heads, cells) => (list.length ? `<h3>${title}</h3><table><tr>${heads.map((h) => `<th>${h}</th>`).join("")}</tr>${list.map((item) => `<tr>${cells(item).map((cell) => `<td>${show(cell)}</td>`).join("")}</tr>`).join("")}</table>` : "");
     const sections = cases.map((row) => {
       const mine = (list) => list.filter((item) => item.case_id === row.id);
       return `<section><h2>${escapeHtml(row.title)}</h2><p>${escapeHtml(row.case_number)} · ${escapeHtml(row.court)} · ${escapeHtml(row.status)}<br>Last date: ${dateOnly(row.last_date) || "none"} · Next date: ${dateOnly(row.next_date) || "none"}</p>${row.notes ? `<p class="n">${escapeHtml(row.notes)}</p>` : ""}${
         table("Diary", mine(notes), ["When", "Note"], (n) => [n.created_at, n.message])}${
+        table("Clients with a login", clients.filter((item) => item.caseIds.includes(row.id)), ["Name", "ID"], (c) => [c.name, c.loginId])}${
+        table("Updates to the client", updates.filter((item) => item.caseId === row.id), ["When", "Update"], (u) => [u.at, u.message])}${
         table("Hearings", mine(hearings), ["Date", "Outcome", "Next date", "Directions", "Note"], (h) => [h.hearing_date, h.outcome, h.next_hearing_date, h.court_directions, h.internal_note])}${
         table("Work", mine(tasks), ["Task", "Details", "Given to", "Status", "Due"], (t) => [t.title, t.details, t.assignee_name, t.status, t.due_at])}${
         table("Papers (list only)", mine(papers), ["File", "Kind", "Added"], (p) => [p.file_name, p.category, p.created_at])}${

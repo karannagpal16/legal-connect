@@ -99,6 +99,7 @@ const fullNavigation: Record<AppRole, NavItem[]> = {
     { label: "My cases", href: "/advocate/cases", icon: FileSearch },
     { label: "Case updates", href: "/advocate/updates", icon: MessageSquare },
     { label: "Letterhead", href: "/advocate/letterhead", icon: FileText },
+    { label: "Clients", href: "/advocate/clients", icon: Users },
     { label: "Invoices", href: "/advocate/invoices", icon: IndianRupee },
     { label: "Chamber look", href: "/advocate/look", icon: Palette },
     { label: "Chamber Vault", href: "/advocate/chamber", icon: Vault },

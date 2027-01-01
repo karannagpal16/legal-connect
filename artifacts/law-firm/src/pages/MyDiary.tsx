@@ -68,7 +68,7 @@ export function MyDiary() {
 
   const handleDelete = (item: ChamberCase) => {
     const question = item.chamberPrivate
-      ? `Delete "${item.caseTitle}" with its notes, papers, work and dates? Its invoices are kept. This cannot be undone. Download your chamber first if you may need it.`
+      ? `Delete "${item.caseTitle}" with its notes, papers, work and dates? Its clients will no longer see it. Its invoices are kept. This cannot be undone. Download your chamber first if you may need it.`
       : "Are you sure you want to delete this case?";
     if (confirm(question)) deleteCase({ id: item.id });
   };
