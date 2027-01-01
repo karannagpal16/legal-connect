@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "wouter";
 import { stamp } from "@/lib/chamberClients";
 import { safeColours, useChamberTheme, type ChamberIdentity } from "@/lib/chamberIdentity";
+import { useOwnApp } from "@/lib/ownApp";
 import { longDate, ui } from "@/lib/chamberWork";
 import { workspaceRequest } from "@/lib/workspace";
 
@@ -31,15 +32,14 @@ export function MyCase() {
   });
   const firm = look.data?.firm;
   useChamberTheme(firm ? (firm as ChamberIdentity) : null);
+  useOwnApp(firm, `/my-case/${code}`);
   useEffect(() => {
     if (!firm) return;
-    const before = document.title;
     const robots = document.createElement("meta");
     robots.name = "robots";
     robots.content = "noindex";
     document.head.append(robots);
-    document.title = firm.firmName;
-    return () => { document.title = before; robots.remove(); };
+    return () => robots.remove();
   }, [firm]);
 
   if (look.error) return <main className="mx-auto max-w-md space-y-3 p-6"><h1 className="font-serif text-2xl font-bold">This page could not be opened</h1><Problem error={look.error} /></main>;

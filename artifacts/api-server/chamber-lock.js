@@ -322,7 +322,10 @@ function createChamberLock({ db, sendJson, readBody, getAuthUser, canSeeAll, can
     return true;
   }
 
-  return { guard, handle, loadCase, isPrivate, partyRole, record, withoutPrivate, allowedRecipients };
+  /** Used to clear the demo chamber. Returns the status. */
+  const removeWholeCase = (row) => removeCase(row, (status) => status);
+
+  return { guard, handle, removeWholeCase, loadCase, isPrivate, partyRole, record, withoutPrivate, allowedRecipients };
 }
 
 /** Called by db.js on every start. Safe to repeat: it only ever makes cases more private. */

@@ -48,6 +48,7 @@ import { emitNotificationAction } from "@/lib/notificationBus";
 import { appPath, spaLocation } from "@/lib/appPath";
 import { PROXY_ONLY } from "@/lib/launch";
 import { useChamberIdentity, useChamberTheme } from "@/lib/chamberIdentity";
+import { rememberFirm, useOwnApp } from "@/lib/ownApp";
 import { useMe } from "@/pages/proxy/shared";
 
 interface NavItem {
@@ -61,6 +62,17 @@ interface NavItem {
 }
 
 type PortalNotification = ActionableNotification;
+
+const DEMO_EMAIL = "demo@mera-chamber.invalid";
+
+const chamber: NavItem[] = [
+  { label: "Today", href: "/advocate", icon: Home },
+  { label: "My cases", href: "/advocate/cases", icon: FileSearch },
+  { label: "Clients", href: "/advocate/clients", icon: Users },
+  { label: "Invoices", href: "/advocate/invoices", icon: IndianRupee },
+  { label: "Letterhead", href: "/advocate/letterhead", icon: FileText },
+  { label: "Chamber look", href: "/advocate/look", icon: Palette },
+];
 
 const proxyDesk: Record<"admin" | "advocate", NavItem[]> = {
   admin: [
@@ -88,6 +100,7 @@ const fullNavigation: Record<AppRole, NavItem[]> = {
     { label: "Users", href: "/admin/users", icon: Users },
     { label: "Cases", href: "/admin/cases", icon: FileSearch },
     { label: "Date help", href: "/admin/date-help", icon: CalendarDays },
+    { label: "Demo chamber", href: "/admin/demo", icon: Sparkles },
     { label: "Bookings", href: "/admin/bookings", icon: CalendarDays },
     ...proxyDesk.admin.map((item) => (item.exact ? { ...item, label: "Proxy Hub" } : { ...item, label: `Proxy ${item.label.toLowerCase()}` })),
     { label: "Earlier missions", href: "/admin/missions", icon: BriefcaseBusiness },
@@ -95,13 +108,8 @@ const fullNavigation: Record<AppRole, NavItem[]> = {
     { label: "Library", href: "/admin/library", icon: Library },
   ],
   advocate: [
-    { label: "Today", href: "/advocate", icon: Home },
-    { label: "My cases", href: "/advocate/cases", icon: FileSearch },
+    ...chamber,
     { label: "Case updates", href: "/advocate/updates", icon: MessageSquare },
-    { label: "Letterhead", href: "/advocate/letterhead", icon: FileText },
-    { label: "Clients", href: "/advocate/clients", icon: Users },
-    { label: "Invoices", href: "/advocate/invoices", icon: IndianRupee },
-    { label: "Chamber look", href: "/advocate/look", icon: Palette },
     { label: "Chamber Vault", href: "/advocate/chamber", icon: Vault },
     { label: "Identity Vault", href: "/advocate/identity-vault", icon: ShieldCheck },
     ...proxyDesk.advocate.map((item) => (item.label === "Account" ? { ...item, label: "Proxy account" } : item)),
@@ -136,12 +144,16 @@ const fullNavigation: Record<AppRole, NavItem[]> = {
 
 const withoutBot = (items: NavItem[]) => items.filter((item) => !/lawbot|ai-assistant/.test(item.href));
 const navigation: Record<AppRole, NavItem[]> = PROXY_ONLY
-  ? { ...fullNavigation, ...proxyDesk, client: withoutBot(fullNavigation.client), intern: withoutBot(fullNavigation.intern) }
+  ? { 
+      ...fullNavigation,
+      admin: [...proxyDesk.admin, { label: "Date help", href: "/admin/date-help", icon: CalendarDays }, { label: "Demo chamber", href: "/admin/demo", icon: Sparkles }],
+      advocate: [...chamber, ...proxyDesk.advocate.map((item) => (item.label === "Account" ? { ...item, label: "Proxy account" } : item))],
+      client: withoutBot(fullNavigation.client), intern: withoutBot(fullNavigation.intern) }
   : fullNavigation;
 
 const roleMeta: Record<AppRole, { title: string; subtitle: string }> = {
-  admin: PROXY_ONLY ? { title: "LC Admin", subtitle: "Proxy Hub desk" } : { title: "Admin Control", subtitle: "Platform operations" },
-  advocate: PROXY_ONLY ? { title: "Proxy Hub", subtitle: "Court proxies, arranged by LC" } : { title: "Advocate Workspace", subtitle: "Practice management" },
+  admin: PROXY_ONLY ? { title: "LC Admin", subtitle: "Legal Connect desk" } : { title: "Admin Control", subtitle: "Platform operations" },
+  advocate: { title: "My chamber", subtitle: "Mera Chamber" },
   client: { title: "Client Workspace", subtitle: "Your legal matters" },
   intern: { title: "Intern Workspace", subtitle: "Learn through practice" },
 };
@@ -322,9 +334,11 @@ export function PortalLayout({
   };
   const role = normaliseRole(session?.user.role || requiredRole);
   const items = navigation[role];
+  const home = `/${role}`;
   const { identity } = useChamberIdentity();
   useChamberTheme(identity);
-  const home = `/${role}`;
+  useOwnApp(identity, home);
+  useEffect(() => { if (identity) rememberFirm(identity); }, [identity]);
   const pageTitle = useMemo(() => {
     if (/\/proxy\/b\/\d+$/.test(location)) return "Booking";
     return items.find((item) => isActive(location, item, home))?.label || (PROXY_ONLY ? roleMeta[role].title : items[0].label);
@@ -360,14 +374,14 @@ export function PortalLayout({
             {identity?.logo ? <span className={`lc-brand-logo ${identity.logoHasName ? "wide" : ""}`}><img src={identity.logo} alt={identity.logoHasName ? identity.firmName : ""} /></span> : <span className="lc-brand-symbol"><Scale /></span>}
             {identity?.logo && identity.logoHasName ? null : identity
               ? <span><strong>{identity.firmName}</strong><small>Mera Chamber</small></span>
-              : <span><strong>Legal Connect</strong><small>{PROXY_ONLY ? "Proxy Hub" : "India's Legal OS"}</small></span>}
+              : <span><strong>{role === "advocate" ? "Mera Chamber" : "Legal Connect"}</strong><small>{role === "advocate" ? "by Legal Connect" : PROXY_ONLY ? "Desk" : "India's Legal OS"}</small></span>}
           </Link>
           <button className="lc-sidebar-close" onClick={() => setSidebarOpen(false)} aria-label="Close navigation"><X /></button>
         </div>
 
         <div className="lc-workspace-label">
           <span>{roleMeta[role].title}</span>
-          <small>{roleMeta[role].subtitle}</small>
+          <small>{identity?.firmName || roleMeta[role].subtitle}</small>
         </div>
 
         <nav className="lc-sidebar-nav" aria-label={`${roleMeta[role].title} navigation`}>
@@ -394,7 +408,7 @@ export function PortalLayout({
         <header className="lc-portal-header">
           <button className="lc-menu-button" onClick={() => setSidebarOpen(true)} aria-label="Open navigation"><Menu /></button>
           <div>
-            <span>{roleMeta[role].subtitle}</span>
+            <span>{identity?.firmName || roleMeta[role].subtitle}</span>
             <h1>{pageTitle}</h1>
           </div>
           <div className="lc-header-actions">
@@ -410,6 +424,7 @@ export function PortalLayout({
           </div>
         </header>
         <main className="lc-portal-content">
+          {session?.user.email === DEMO_EMAIL ? <p className="mb-4 rounded-lg border border-border bg-card p-3 font-semibold text-foreground">Demo chamber. Everything here is made up. Do not enter real client details.</p> : null}
           <motion.div key={location} initial={{ y: 8 }} animate={{ y: 0 }} transition={{ duration: 0.2 }}>
             {children}
           </motion.div>

@@ -19,6 +19,7 @@ const { createChamberIdentity } = require("./chamber-identity");
 const { createChamberWork } = require("./chamber-work");
 const { createChamberInvoices } = require("./chamber-invoices");
 const { createChamberClients } = require("./chamber-clients");
+const { createChamberDemo } = require("./chamber-demo");
 const { answerWithClaude } = require("./claude-answer");
 const {
   canPostProxyMission,
@@ -1226,6 +1227,7 @@ function safeEmailError(result) {
 
 async function sendEmail({ to, subject, html, text }) {
   const provider = emailProviderStatus();
+  if (/\.invalid$/i.test(String(to || ""))) return { sent: false, provider: provider.provider, mode: "skipped", reason: "not-a-real-address" };
   if (!to) {
     return { sent: false, provider: provider.provider, mode: "skipped", reason: "missing-recipient", safeError: "Recipient email is missing." };
   }
@@ -3357,6 +3359,10 @@ const supervision = createSupervision({
   isUuid: (value) => isUuid(value),
   resolveDatabaseUserId: (user) => resolveDatabaseUserId(user),
   isMasterTestUser: (user) => isMasterTestUser(user),
+  isOwnPrivateCase: async (userId, caseId) => {
+    const row = await chamberLock.loadCase(caseId);
+    return Boolean(row?.chamber_private && String(row.user_id) === String(userId));
+  },
 });
 
 const chamberLock = createChamberLock({
@@ -3426,6 +3432,22 @@ const chamberClients = createChamberClients({
   rateLimit,
   clientIp,
   secureCookies: config.nodeEnv === "production",
+});
+
+const chamberDemo = createChamberDemo({
+  db,
+  sendJson: (...args) => sendJson(...args),
+  getAuthUser: (req) => getAuthUser(req),
+  canSeeAll: (user) => canSeeAll(user),
+  resolveDatabaseUserId: (user) => resolveDatabaseUserId(user),
+  removeCase: (row) => chamberLock.removeWholeCase(row),
+  hashPassword: (password) => strictHashPassword(password),
+  createToken: async (user) => {
+    const token = strictSignJwt(user);
+    await saveSessionToken(user, token);
+    return token;
+  },
+  port: config.port,
 });
 
 const chamberIdentity = createChamberIdentity({
@@ -9649,7 +9671,7 @@ async function initializeDatabase() {
     await settlementLedger.ensureSchema();
     await proxyDesk.ensureSchema();
     proxyDesk.start();
-    if (!config.proxyHubOnly) chamberWork.start();
+    chamberWork.start();
     settlementLedger.startTicker(async (taskId) => {
       if (db.dbAvailable) {
         const result = await db.query("SELECT * FROM tasks WHERE id = $1 LIMIT 1", [taskId]);
@@ -9712,6 +9734,8 @@ function strictSignJwt(user) {
     email: user.email || null,
     iat: Math.floor(Date.now() / 1000),
     exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24,
+    // Two sign-ins in the same second must not share a token, or ending one would not end the other.
+    jti: crypto.randomUUID(),
   };
   const header = strictBase64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const body = strictBase64Url(JSON.stringify(payload));
@@ -10688,7 +10712,7 @@ async function handleStrictJwtAuthRoute(req, res, url) {
   if (url.pathname === '/api/auth/strict/register' && req.method === 'POST') {
     const body = await readBody(req);
     if (config.proxyHubOnly && body.role !== 'advocate') {
-      sendJson(res, 403, { ok: false, error: 'New accounts are open to advocates for Proxy Hub right now.' });
+      sendJson(res, 403, { ok: false, error: 'New accounts are open to advocates right now.' });
       return true;
     }
     const email = normalizeEmail(body.email);
@@ -12035,6 +12059,7 @@ server.on('request', async function strictRoleIsolatedRequest(req, res) {
         if (await chamberWork.handle(req, res, url)) return;
         if (await chamberInvoices.handle(req, res, url)) return;
         if (await chamberClients.handle(req, res, url)) return;
+        if (await chamberDemo.handle(req, res, url)) return;
         if (await supervision.handle(req, res, url)) return;
       }
       if (await handleStrictJwtAuthRoute(req, res, url)) return;

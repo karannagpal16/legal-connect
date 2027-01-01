@@ -67,6 +67,7 @@ const AdvocateTeam = lazyNamed(() => import("@/pages/advocate/AdvocateTeam"), "A
 const AdvocateChat = lazyNamed(() => import("@/pages/advocate/AdvocateChat"), "AdvocateChat");
 const AdvocateLawBot = lazyNamed(() => import("@/pages/advocate/AdvocateLawBot"), "AdvocateLawBot");
 const AdvocateJudges = lazyNamed(() => import("@/pages/advocate/AdvocateJudges"), "AdvocateJudges");
+const AdminDemo = lazyNamed(() => import("@/pages/admin/AdminDemo"), "AdminDemo");
 const Clients = lazyNamed(() => import("@/pages/advocate/Clients"), "Clients");
 const MyCase = lazyNamed(() => import("@/pages/MyCase"), "MyCase");
 const Invoices = lazyNamed(() => import("@/pages/advocate/Invoices"), "Invoices");
@@ -183,6 +184,7 @@ function AdminPortal() {
             <Route path="/admin/identity-vault" component={IdentityVault} />
             <Route path="/admin/pending-updates"><AdminPendingUpdates /></Route>
             <Route path="/admin/cases" component={MyDiary} />
+            <Route path="/admin/demo" component={AdminDemo} />
             <Route path="/admin/date-help" component={AdminDateHelp} />
             <Route path="/admin/bookings" component={Bookings} />
             <Route path="/admin/missions" component={ProxyHub} />
@@ -240,7 +242,7 @@ function AdvocatePortal() {
         <PortalPages>
           <Switch>
             <Route path="/advocate/overview" component={AdvocateDashboard} />
-            <Route path="/advocate">{PROXY_ONLY ? <Redirect to="/advocate/proxy" replace /> : <MyDay />}</Route>
+            <Route path="/advocate"><MyDay /></Route>
             <Route path="/advocate/court-day" component={AdvocateToday} />
             <Route path="/advocate/dashboard"><Redirect to="/advocate" /></Route>
             {/* The old Calls page showed sample clients only; real consultations live in Bookings. */}
@@ -332,7 +334,7 @@ function Router() {
       <Route path="/login" component={Login} />
       <Route path="/access-denied" component={AccessDeniedPage} />
       <Route path="/account-restricted" component={AccountRestrictedPage} />
-      {PROXY_ONLY ? null : <Route path="/my-case/:code" component={MyCase} />}
+      <Route path="/my-case/:code" component={MyCase} />
       <Route path="/app" component={WorkspaceRedirect} />
 
       {/* Legacy public / admin shortcuts */}

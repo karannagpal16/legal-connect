@@ -55,6 +55,7 @@ function createSupervision(deps) {
     isUuid,
     resolveDatabaseUserId,
     isMasterTestUser,
+    isOwnPrivateCase,
   } = deps;
 
   let schemaReady = null;
@@ -115,6 +116,9 @@ function createSupervision(deps) {
 
     const mutating = !["GET", "HEAD", "OPTIONS"].includes(req.method);
     if (mutating && String(authUser.role) === "advocate" && ADVOCATE_GATED.some((pattern) => pattern.test(path))) {
+      // An advocate's own diary is not work Legal Connect gave them, so it does not wait for verification.
+      const ownCase = path.match(/^\/api\/cases\/([^/]+)$/);
+      if (ownCase && isOwnPrivateCase && (await isOwnPrivateCase(userId, ownCase[1]))) return null;
       if (!(await isMasterTestUser(authUser)) && !(await isVerifiedAdvocate(userId))) {
         return {
           status: 403,

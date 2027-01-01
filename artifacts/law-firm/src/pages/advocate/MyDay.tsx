@@ -5,6 +5,7 @@ import { Link } from "wouter";
 import { HearingForm } from "@/components/chamber/HearingForm";
 import { CaseDialog } from "@/components/forms/CaseDialog";
 import { useAuth } from "@/lib/auth";
+import { useChamberIdentity } from "@/lib/chamberIdentity";
 import { longDate, OUTCOMES, place, shiftDate, shortDate, ui, useRefreshChamber, type CaseBrief, type MyDayData } from "@/lib/chamberWork";
 import { greetingFor, workspaceRequest } from "@/lib/workspace";
 
@@ -29,6 +30,7 @@ function CaseRow({ item, extra, action }: { item: CaseBrief; extra?: string; act
 export function MyDay() {
   const { session } = useAuth();
   const refresh = useRefreshChamber();
+  const look = useChamberIdentity();
   const [date, setDate] = useState("");
   const [recording, setRecording] = useState<{ item: CaseBrief; date: string } | null>(null);
   const [adding, setAdding] = useState(false);
@@ -63,6 +65,13 @@ export function MyDay() {
           <button type="button" className={ui.main} onClick={() => setAdding(true)}><Plus className="h-5 w-5" /> Add case</button>
         </div>
       </div>
+
+      {look.data && !look.identity ? (
+        <section className={`${ui.card} sm:flex sm:items-center sm:justify-between sm:gap-6 sm:space-y-0`}>
+          <div><h2 className="text-lg font-bold text-foreground">Make this your own chamber</h2><p className="text-muted-foreground">Add your visiting card. The app takes your firm's name, logo and colours, and so do your letters and invoices.</p></div>
+          <Link href="/advocate/look" className={`${ui.main} shrink-0`}>Add my card</Link>
+        </section>
+      ) : null}
 
       {data.overdue.length ? (
         <Section title={`Needs a result (${data.overdue.length})`} note="The date has passed. Record what happened to set the next date.">

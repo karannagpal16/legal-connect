@@ -6,7 +6,7 @@ type LegalDocKind = "privacy" | "terms" | "refund" | "disclaimer" | "contact";
 const docs: Record<LegalDocKind, { title: string; updated: string; sections: Array<{ heading: string; body: string[] }> }> = {
   privacy: {
     title: "Privacy Policy",
-    updated: "28 December 2026",
+    updated: "1 January 2027",
     sections: [
       {
         heading: "Who we are",
@@ -29,6 +29,15 @@ const docs: Record<LegalDocKind, { title: string; updated: string; sections: Arr
         body: [
           "The booking advocate and the proxy see each other's name and enrolment details. Phone numbers, email addresses and UPI IDs are seen only by Legal Connect.",
           "Legal Connect staff read messages, papers, reports and orders before sharing them, so that contact details and unsuitable content are not passed on. Papers and orders are stored encrypted.",
+        ],
+      },
+      {
+        heading: "Mera Chamber",
+        body: [
+          "An advocate's own cases, papers, notes, client logins and invoices are private to their chamber. Legal Connect staff cannot open them in the app. The advocate can choose to show one case's title, number, court and dates for date help, or open one case to support for one hour. Support views are recorded for the advocate to see.",
+          "Papers, invoices, client names, updates to clients and the firm's details are stored encrypted. Case titles, numbers, courts, dates, notes and to-dos are stored in our database, protected by access controls. Our hosting provider stores this data for us, and Legal Connect holds the keys needed to run the service.",
+          "The advocate decides what client information to enter and is responsible for it. We process it only to run the chamber. Clients with a login should ask their advocate to correct or delete their details.",
+          "The advocate can download a copy of their chamber and delete cases and client logins. Issued invoices are kept as accounts. A visiting card photo is read on the advocate's own device and is not uploaded; the logo they choose is.",
         ],
       },
       {
@@ -63,7 +72,7 @@ const docs: Record<LegalDocKind, { title: string; updated: string; sections: Arr
   },
   terms: {
     title: "Terms of Use",
-    updated: "28 December 2026",
+    updated: "1 January 2027",
     sections: [
       {
         heading: "Service",
@@ -86,6 +95,14 @@ const docs: Record<LegalDocKind, { title: string; updated: string; sections: Arr
           "The booking advocate is responsible for true instructions and for having authority in the matter. The proxy must check for conflicts of interest before accepting, and remains responsible for their own conduct in court.",
           "After Legal Connect shares the hearing report, the booking advocate can confirm the work or raise an issue. If neither happens within the time shown on the booking, the work is treated as confirmed and the proxy's fee becomes due.",
           "Advocates must not share contact details or arrange the same work outside Legal Connect through a booking.",
+        ],
+      },
+      {
+        heading: "Mera Chamber",
+        body: [
+          "Mera Chamber is software for an advocate's own practice. The advocate is responsible for the accuracy of dates, papers, letters, invoices and tax wording, for checking every date with the court record, and for having their clients' consent where it is needed.",
+          "Fees on an advocate's own invoices are paid by the client directly to the advocate. Legal Connect does not collect, hold or share in them.",
+          "Keep original papers and your own copy of important dates. Reminders are a help, not a guarantee.",
         ],
       },
       {
@@ -113,7 +130,7 @@ const docs: Record<LegalDocKind, { title: string; updated: string; sections: Arr
   },
   refund: {
     title: "Refund Policy",
-    updated: "28 December 2026",
+    updated: "1 January 2027",
     sections: [
       {
         heading: "Proxy Hub bookings",

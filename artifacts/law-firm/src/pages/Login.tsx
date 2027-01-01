@@ -20,7 +20,9 @@ import {
   useAuth,
   type AppRole,
 } from "@/lib/auth";
+import { safeColours } from "@/lib/chamberIdentity";
 import { PROXY_ONLY } from "@/lib/launch";
+import { rememberedFirm, rememberFirm } from "@/lib/ownApp";
 import { CourtChips, PICK, deskRequest, packFile, useDeskConfig } from "@/pages/proxy/shared";
 
 const roles: Array<{
@@ -70,6 +72,7 @@ export function Login() {
   const defaultRole: AppRole = PROXY_ONLY ? "advocate" : "client";
   const requestedRole = params.get("role") ? normaliseRole(params.get("role")) : defaultRole;
   const config = useDeskConfig();
+  const [firm, setFirm] = useState(() => (typeof window === "undefined" || params.get("owner") ? null : rememberedFirm()));
   const [ownerDesk, setOwnerDesk] = useState(false);
   const [mode, setMode] = useState<"login" | "register" | "reset">(
     params.get("mode") === "register" ? "register" : "login",
@@ -220,23 +223,31 @@ export function Login() {
 
   return (
     <div className="lc-login-page">
-      <section className="lc-login-visual" aria-label="Legal Connect">
+      {firm && mode === "login" ? (
+        <section className="grid min-h-[16rem] place-items-center bg-white p-8 text-center" style={{ borderTop: `8px solid ${safeColours(firm).deep}` }} aria-label={firm.firmName}>
+          <div className="space-y-4">
+            {firm.logo ? <img src={firm.logo} alt={firm.logoHasName ? firm.firmName : ""} className="mx-auto max-h-48 w-full max-w-md object-contain" /> : null}
+            {firm.logo && firm.logoHasName ? null : <p className="break-words font-serif text-4xl font-bold" style={{ color: safeColours(firm).deep }}>{firm.firmName}</p>}
+            <button type="button" className="min-h-[44px] text-sm underline underline-offset-4" style={{ color: "#555" }} onClick={() => { rememberFirm(null); setFirm(null); }}>Not your chamber?</button>
+          </div>
+        </section>
+      ) : <section className="lc-login-visual" aria-label="Legal Connect">
         <div className="lc-login-visual-content">
           <Link href="/" className="lc-login-brand">
             <span className="lc-brand-symbol"><Scale /></span>
-            <span><strong>Legal Connect</strong><small>{PROXY_ONLY ? "Proxy Hub" : "India's Legal OS"}</small></span>
+            <span><strong>Legal Connect</strong><small>{PROXY_ONLY ? "Mera Chamber and Proxy Hub" : "India's Legal OS"}</small></span>
           </Link>
           <div className="lc-login-promise">
-            <span className="lc-kicker">{PROXY_ONLY ? "LEGAL CONNECT PROXY HUB" : "ONE ACCOUNT. ONE WORKSPACE."}</span>
-            <h1>{PROXY_ONLY ? "In two courts at once? Book a proxy." : "Legal work without the confusion."}</h1>
-            <p>{PROXY_ONLY ? "A verified advocate appears for you. Legal Connect arranges it and brings you the next date." : "Sign in once and reach the dashboard built for your role."}</p>
+            <span className="lc-kicker">{PROXY_ONLY ? "FOR ADVOCATES" : "ONE ACCOUNT. ONE WORKSPACE."}</span>
+            <h1>{PROXY_ONLY ? "Your own chamber, on your phone." : "Legal work without the confusion."}</h1>
+            <p>{PROXY_ONLY ? "Dates, papers, clients, letters and invoices in your firm's name. And a proxy when you are in two courts at once." : "Sign in once and reach the dashboard built for your role."}</p>
           </div>
           <div className="lc-login-trust">
             <span><ShieldCheck /> Role-protected access</span>
             <span><Scale /> Clear activity trail</span>
           </div>
         </div>
-      </section>
+      </section>}
 
       <main className="lc-login-main">
         <div className="lc-login-card">
@@ -253,8 +264,8 @@ export function Login() {
               {mode === "reset"
                 ? "We email you a code, then you choose a new password."
                 : mode === "login"
-                  ? otherRoles ? "Pick a portal role, then sign in with your Legal Connect credentials." : "Sign in to book a proxy or take proxy work."
-                  : PROXY_ONLY ? "For enrolled advocates. LC checks your enrolment before you book or accept work." : "Complete the identity fields for your role. Legal Connect reviews professional credentials."}
+                  ? otherRoles ? "Pick a portal role, then sign in with your Legal Connect credentials." : "Sign in to your chamber and Proxy Hub."
+                  : PROXY_ONLY ? "For enrolled advocates. Your chamber opens at once. LC checks your enrolment before you book or accept proxy work." : "Complete the identity fields for your role. Legal Connect reviews professional credentials."}
             </p>
           </div>
 

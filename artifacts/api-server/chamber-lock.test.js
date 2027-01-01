@@ -440,6 +440,37 @@ test("a client sees only what the advocate shared, and only on their own case", 
   await ok("owner", "POST", `${share}/updates`, { message: "ZQUPDATE kept until the case goes" });
 });
 
+test("LC admin can make a demo chamber, and remaking it clears the old one", async () => {
+  const url = "/api/admin/demo-chamber";
+  for (const who of ["owner", "client"]) assert.equal((await call(who, "POST", url, {})).status, 403);
+  assert.equal((await call(null, "POST", url, {})).status, 403);
+  const before = (await ok("owner", "GET", "/api/my-chamber/invoices")).invoices.length;
+  const first = await ok("admin", "POST", url, {});
+  const signIn = (made) => call(null, "POST", "/api/auth/strict/login", { email: made.email, password: made.password, role: "advocate" });
+  users.demo = { token: (await signIn(first)).data.token };
+  const today = await ok("demo", "GET", "/api/my-chamber/day");
+  assert.equal(today.caseCount, 5);
+  assert.equal(today.overdue.length, 1);
+  assert.ok(today.undated.length === 1 && today.tasks.length === 2);
+  const { invoices: [invoice] } = await ok("demo", "GET", "/api/my-chamber/invoices");
+  assert.match(invoice.number, /^DEMO\/.*\/001$/);
+  assert.equal(invoice.balance, 1625000);
+  assert.equal((await call("demo", "POST", "/api/proxy-desk/bookings", {})).status >= 400, true);
+  // The demo account is not verified, so it also stands for an advocate who has just joined.
+  const typed = (await ok("demo", "POST", "/api/cases", { caseTitle: "Typed during the demo", caseNumber: "X/1", courtName: "Saket" })).id;
+  await ok("demo", "PUT", `/api/cases/${typed}`, { courtName: "Rohini" });
+  assert.equal((await call("demo", "PUT", `/api/cases/${id}`, { courtName: "Rohini" })).status, 403, "not someone else's case");
+  assert.equal((await call("demo", "POST", "/api/chamber/members", { displayName: "x", email: "x@lock.test" })).status, 403, "team work still waits for verification");
+  const second = await ok("admin", "POST", url, {});
+  assert.notEqual(second.password, first.password);
+  assert.equal((await call("demo", "GET", "/api/my-chamber/day")).status, 401, "the old login is signed out");
+  assert.equal((await signIn(first)).status, 401);
+  users.demo = { token: (await signIn(second)).data.token };
+  assert.ok(!(await call("demo", "GET", "/api/my-chamber/export")).text.includes("Typed during the demo"));
+  assert.equal((await ok("owner", "GET", "/api/my-chamber/invoices")).invoices.length, before, "other chambers are untouched");
+  delete users.demo;
+});
+
 test("one reminder a day, India time, with no client names", async () => {
   const { createChamberWork } = require("./chamber-work");
   const sent = [];

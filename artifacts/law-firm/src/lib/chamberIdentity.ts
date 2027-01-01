@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth";
-import { PROXY_ONLY } from "@/lib/launch";
 import { workspaceRequest } from "@/lib/workspace";
 
 export type LetterStyle = "centre" | "side" | "band";
@@ -24,7 +23,7 @@ export function useChamberIdentity() {
   const query = useQuery({
     queryKey,
     queryFn: () => workspaceRequest<Answer>(identityUrl, session?.token),
-    enabled: !PROXY_ONLY && session?.user.role === "advocate",
+    enabled: session?.user.role === "advocate",
     staleTime: 300_000,
   });
   return { ...query, queryKey, identity: query.data?.identity ?? null };
