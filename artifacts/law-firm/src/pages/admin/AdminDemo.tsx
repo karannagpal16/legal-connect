@@ -12,7 +12,7 @@ export function AdminDemo() {
   const [copied, setCopied] = useState("");
   const make = useMutation({ mutationFn: () => workspaceRequest<Demo>("/api/admin/demo-chamber", session?.token, { method: "POST", body: "{}" }), onSuccess: () => setCopied("") });
   const demo = make.data;
-  const site = window.location.origin;
+  const site = demo ? window.location.origin : "";
   const box = (title: string, text: string) => (
     <section className={ui.card}>
       <h2 className="text-lg font-bold">{title}</h2>
